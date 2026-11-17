@@ -557,8 +557,21 @@ struct TaskRow: View {
             .onSubmit(commitEdit)
             #if os(macOS)
             .onExitCommand(perform: cancelEdit)
+            #else
+            .submitLabel(.done)
             #endif
-            .onChange(of: editText) { _, text in
+            .onChange(of: editText) { old, text in
+                #if os(iOS)
+                // The on-screen Return key adds a line break to a field
+                // that wraps, rather than submitting. A task is one line,
+                // so a typed line break saves the edit. A pasted block of
+                // lines stays; its line breaks become spaces on saving.
+                if TaskText.isTypedLineBreak(from: old, to: text) {
+                    editText = old
+                    commitEdit()
+                    return
+                }
+                #endif
                 if text.count > TaskText.maxLength { editText = TaskText.limited(text) }
             }
             .onChange(of: editFocused) { _, focused in

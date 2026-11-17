@@ -219,6 +219,17 @@ public enum TaskText {
     public static func limited(_ text: String) -> String {
         text.count > maxLength ? String(text.prefix(maxLength)) : text
     }
+
+    /// Whether `new` is `old` with exactly one line break added: Return
+    /// typed into a field that wraps, which adds a line break instead of
+    /// submitting. A pasted block of lines adds more than the one
+    /// character, so it doesn't count.
+    public static func isTypedLineBreak(from old: String, to new: String) -> Bool {
+        guard new.count == old.count + 1 else { return false }
+        return new.indices.contains { index in
+            new[index].isNewline && new[..<index] + new[new.index(after: index)...] == old
+        }
+    }
 }
 
 /// Where new tasks go within a day's list.

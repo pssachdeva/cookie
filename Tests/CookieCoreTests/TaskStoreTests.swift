@@ -37,6 +37,17 @@ struct TaskStoreTests {
         #expect(TaskText.limited(String(repeating: "x", count: 1200)).count == TaskText.maxLength)
     }
 
+    @Test func onlyASingleTypedLineBreakCountsAsReturn() {
+        #expect(TaskText.isTypedLineBreak(from: "Buy beans", to: "Buy beans\n"))
+        #expect(TaskText.isTypedLineBreak(from: "Buy beans", to: "Buy\n beans"))
+        #expect(TaskText.isTypedLineBreak(from: "", to: "\n"))
+        // Ordinary typing, and a pasted block of lines.
+        #expect(!TaskText.isTypedLineBreak(from: "Buy beans", to: "Buy beans!"))
+        #expect(!TaskText.isTypedLineBreak(from: "", to: "one\ntwo\nthree"))
+        #expect(!TaskText.isTypedLineBreak(from: "Buy beans", to: "Buy beans\n\n"))
+        #expect(!TaskText.isTypedLineBreak(from: "Buy beans\n", to: "Buy beans"))
+    }
+
     @Test func uncheckingRestoresOldPosition() {
         let store = TaskStore()
         let ids = ["a", "b", "c", "d"].map { store.add($0, to: sep17)!.id }
