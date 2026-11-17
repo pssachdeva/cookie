@@ -22,6 +22,8 @@ public final class DayNavigation {
 
     enum Direction { case forward, backward }
 
+    @ObservationIgnored private let observers = Observers()
+
     public init(today: CalendarDay = .today()) {
         self.today = today
         selectedDay = today
@@ -47,9 +49,10 @@ public final class DayNavigation {
         ]
         #endif
         for (center, name) in names {
-            _ = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.refreshToday() }
             }
+            observers.add(token, in: center)
         }
     }
 
@@ -84,5 +87,22 @@ public final class DayNavigation {
         refreshToday()
         select(today)
         showMonth(today.calendarMonth)
+    }
+}
+
+/// Holds notification observers and removes them when it is released. An
+/// observer added with a block stays registered until it is removed, even
+/// once the object that added it is gone, and a view's initializer can make
+/// a navigation object that is thrown away at once (SwiftUI keeps only the
+/// first), so without this each of those left its observers behind.
+private final class Observers {
+    private var tokens: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
+
+    func add(_ token: any NSObjectProtocol, in center: NotificationCenter) {
+        tokens.append((center, token))
+    }
+
+    deinit {
+        for (center, token) in tokens { center.removeObserver(token) }
     }
 }
