@@ -46,7 +46,7 @@ This builds a Release version, replaces `/Applications/Cookie.app`, and opens it
 
 You can also build and run from Xcode itself.
 
-**iPhone.** Open `Cookie.xcodeproj`, choose the **Cookie iOS** scheme and a simulator or your iPhone, and run. Both targets sign with `App/Cookie.entitlements`, so a paid team's build syncs with the Mac; in the simulator the iPhone keeps its own local tasks. `scripts/make-ios-assets.sh` regenerates the iPhone icon and cookie image from `Assets/AppIcon.svg`.
+**iPhone.** Open `Cookie.xcodeproj`, choose the **Cookie iOS** scheme and a simulator or your iPhone, and run. The Mac signs with `App/Cookie.entitlements` and the iPhone with `App/Cookie-iOS.entitlements` (the same iCloud container; the two platforms name the push notification entitlement differently), so a paid team's build syncs with the Mac; in the simulator the iPhone keeps its own local tasks. `scripts/make-ios-assets.sh` regenerates the iPhone icon and cookie image from `Assets/AppIcon.svg`.
 
 **Unsigned, local only.** A quick build with Swift Package Manager that doesn't need a developer account. iCloud sync stays off:
 
@@ -100,7 +100,7 @@ Sources/CookieApp/    The Mac app: window, menu bar panel, settings
 Sources/CookieiOS/    The iPhone app
 Tests/                Tests for the core model and the CloudKit record mapping
 Cookie.xcodeproj      Mac and iPhone app targets
-App/                  Mac Info.plist and entitlements; iPhone asset catalog
+App/                  Info.plist and entitlements for each platform; iPhone asset catalog
 Assets/               App icon source (AppIcon.svg) and the generated .icns
 scripts/              Build scripts and icon generators
 ```
