@@ -29,6 +29,10 @@ public struct EntryBar: View {
                 .font(.body)
                 .focused($focused)
                 .onSubmit(submit)
+                // Stops at the limit instead of cutting the task short later.
+                .onChange(of: draft) { _, text in
+                    if text.count > TaskText.maxLength { draft = TaskText.limited(text) }
+                }
         }
         .padding(.horizontal, 14)
         .frame(height: 40)
@@ -554,6 +558,9 @@ struct TaskRow: View {
             #if os(macOS)
             .onExitCommand(perform: cancelEdit)
             #endif
+            .onChange(of: editText) { _, text in
+                if text.count > TaskText.maxLength { editText = TaskText.limited(text) }
+            }
             .onChange(of: editFocused) { _, focused in
                 // Clicking elsewhere commits, like renaming in Finder.
                 if !focused { commitEdit() }
