@@ -72,6 +72,11 @@ public final class DragController {
     #if os(macOS)
     @ObservationIgnored private var keyMonitor: Any?
     @ObservationIgnored private var mouseMonitor: Any?
+    @ObservationIgnored private var resignObserver: (any NSObjectProtocol)?
+    /// The window the drag began in. Positions are in its coordinates, so
+    /// events from any other window (the menu bar panel beside the main
+    /// window, say) can't be placed.
+    @ObservationIgnored private weak var dragWindow: NSWindow?
     #else
     /// A touch drag the system has lifted but the finger hasn't moved yet,
     /// with where the finger was first reported. It becomes the session
@@ -122,20 +127,39 @@ public final class DragController {
             MainActor.assumeIsolated { self?.cancel() }
             return nil
         }
+        dragWindow = NSApp.currentEvent?.window
         mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] event in
             MainActor.assumeIsolated {
-                guard let self, let location = Self.windowLocation(of: event) else { return }
+                guard let self else { return }
+                guard let location = self.windowLocation(of: event) else {
+                    // Let go somewhere that can't be placed. The row that
+                    // started the drag may be gone by now, so nothing else
+                    // would end it; dropping at the last known position
+                    // could move the task where it was never released.
+                    if event.type == .leftMouseUp { self.cancel() }
+                    return
+                }
                 self.update(location: location)
                 if event.type == .leftMouseUp { self.end() }
             }
             return event
         }
+        // Switching apps mid-drag sends the release elsewhere, which would
+        // leave the dragged card on screen with nothing to end it.
+        resignObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.cancel() }
+        }
     }
 
     /// The event's position in the "window" coordinate space: points from
     /// the window's top-left, since the content runs under the title bar.
-    private static func windowLocation(of event: NSEvent) -> CGPoint? {
+    /// Nil for an event outside the window the drag began in.
+    private func windowLocation(of event: NSEvent) -> CGPoint? {
         guard let window = event.window else { return nil }
+        if dragWindow == nil { dragWindow = window }
+        guard window === dragWindow else { return nil }
         let point = event.locationInWindow
         return CGPoint(x: point.x, y: window.frame.height - point.y)
     }
@@ -339,8 +363,11 @@ public final class DragController {
         #if os(macOS)
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
+        if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
         keyMonitor = nil
         mouseMonitor = nil
+        resignObserver = nil
+        dragWindow = nil
         #else
         pendingTouch = nil
         pendingOrigin = nil
