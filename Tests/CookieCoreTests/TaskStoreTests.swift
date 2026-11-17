@@ -32,6 +32,11 @@ struct TaskStoreTests {
         #expect(long?.text.count == TaskText.maxLength)
     }
 
+    @Test func aFieldStopsAtTheLengthLimit() {
+        #expect(TaskText.limited("short") == "short")
+        #expect(TaskText.limited(String(repeating: "x", count: 1200)).count == TaskText.maxLength)
+    }
+
     @Test func uncheckingRestoresOldPosition() {
         let store = TaskStore()
         let ids = ["a", "b", "c", "d"].map { store.add($0, to: sep17)!.id }

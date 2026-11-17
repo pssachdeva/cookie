@@ -212,6 +212,13 @@ public enum TaskText {
         guard !collapsed.isEmpty else { return nil }
         return String(collapsed.prefix(maxLength))
     }
+
+    /// `text` cut back to `maxLength`, for a field to stop at the limit as
+    /// it is typed or pasted into, rather than have the task shortened
+    /// without notice when it is saved.
+    public static func limited(_ text: String) -> String {
+        text.count > maxLength ? String(text.prefix(maxLength)) : text
+    }
 }
 
 /// Where new tasks go within a day's list.
