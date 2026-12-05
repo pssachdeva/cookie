@@ -158,7 +158,6 @@ public final class CloudSync: CKSyncEngineDelegate {
         }
     }
 
-    /// Asks the server for changes now, rather than waiting for a push.
     /// Sends what is waiting now and returns once it is sent (or failed,
     /// or the calling task was cancelled). For the iPhone on its way to the
     /// background, where a later send might not come until it is opened.
@@ -172,6 +171,7 @@ public final class CloudSync: CKSyncEngineDelegate {
         }
     }
 
+    /// Asks the server for changes now, rather than waiting for a push.
     public func fetchChanges() {
         guard let engine else { return }
         Task {
