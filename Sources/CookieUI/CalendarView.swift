@@ -303,11 +303,16 @@ struct MonthGridView: View {
                             )
                         }
                         .buttonStyle(.plain)
-                        .reportFrame { if isLive { drag.cellFrames[day] = $0 } }
+                        .reportFrame { if isLive { drag.reportCell(day, of: month, frame: $0) } }
                     }
                 }
                 .frame(height: rowHeight)
             }
+        }
+        // The drag hit-tests the grid as laid out here: a new month, or the
+        // same month from another first weekday, replaces it.
+        .onChange(of: isLive ? days : [], initial: true) { _, shown in
+            if !shown.isEmpty { drag.showGrid(shown, of: month) }
         }
     }
 }
