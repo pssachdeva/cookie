@@ -214,6 +214,53 @@ struct CalendarMathTests {
         }
     }
 
+    /// Samoa skipped 30 December 2011, crossing the date line. Its grid
+    /// for that month goes from the 29th to the 31st, as the calendar
+    /// does, and so does any month in a zone that skipped a date.
+    @Test func gridSkipsADateTheTimeZoneSkipped() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Pacific/Apia")!
+        calendar.firstWeekday = 1
+        let december = CalendarMonth(year: 2011, month: 12)
+        let grid = december.gridDays(calendar: calendar)
+        #expect(grid.count == 42)
+        #expect(!grid.contains(CalendarDay(year: 2011, month: 12, day: 30)))
+        let i = try! #require(grid.firstIndex(of: CalendarDay(year: 2011, month: 12, day: 29)))
+        #expect(grid[i + 1] == CalendarDay(year: 2011, month: 12, day: 31))
+        for zone in ["Pacific/Apia", "Pacific/Kwajalein", "America/Los_Angeles"] {
+            calendar.timeZone = TimeZone(identifier: zone)!
+            for (year, month) in [(2011, 11), (2011, 12), (2012, 1), (1993, 8), (2026, 3), (2026, 11)] {
+                let m = CalendarMonth(year: year, month: month)
+                let first = m.firstDay.date(in: calendar)
+                let leading = (calendar.component(.weekday, from: first) - calendar.firstWeekday + 7) % 7
+                let start = m.firstDay.adding(days: -leading, calendar: calendar)
+                let expected = (0..<42).map { start.adding(days: $0, calendar: calendar) }
+                #expect(m.gridDays(calendar: calendar) == expected, "\(zone) \(m)")
+            }
+        }
+    }
+
+    /// An ordinary month takes the counted path, well ahead of working out
+    /// each day through the calendar.
+    @Test func anOrdinaryGridIsCountedNotWorkedOutDayByDay() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        let month = CalendarMonth(year: 2026, month: 12)
+        let clock = ContinuousClock()
+        let counted = clock.measure {
+            for _ in 0..<500 { _ = month.gridDays(calendar: calendar) }
+        }
+        let dayByDay = clock.measure {
+            for _ in 0..<500 {
+                let start = month.gridDays(calendar: calendar)[0]
+                _ = (0..<42).map { start.adding(days: $0, calendar: calendar) }
+            }
+        }
+        // The second loop does the first one's work too, plus 42 calendar
+        // steps per grid; counting has to be well under half of it.
+        #expect(counted * 2 < dayByDay)
+    }
+
     @Test func plannerCalendarIsKeptAndRebuiltOnReset() {
         let calendar = Calendar.planner
         #expect(calendar.identifier == .gregorian)

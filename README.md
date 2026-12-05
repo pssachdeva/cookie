@@ -56,7 +56,11 @@ scripts/build-app.sh --run
 
 This assembles `build/Cookie.app` and opens it. Pass `--release` for an optimized build.
 
-The unsigned and signed builds share a bundle identifier and the same `tasks.json`. Run only one at a time: each writes the file from what it holds and doesn't notice changes made by the other, so the last to save wins.
+The unsigned and signed builds share a bundle identifier and the same `tasks.json`. Run only one at a time: each writes the file from what it holds and doesn't notice changes made by the other, so the last to save wins. To try the unsigned build while the signed one is running, give it its own folder, which also keeps sync off for that run:
+
+```bash
+COOKIE_DATA_DIR=~/cookie-scratch build/Cookie.app/Contents/MacOS/Cookie
+```
 
 Run the tests with:
 

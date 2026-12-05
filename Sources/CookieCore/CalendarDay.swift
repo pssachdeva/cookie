@@ -159,6 +159,14 @@ public struct CalendarMonth: Hashable, Comparable, Codable, Sendable {
                 monthLength = day.calendarMonth.length(in: calendar)
             }
         }
+        // A time zone can skip a date: Samoa went from 29 to 31 December
+        // 2011 when it crossed the date line. Counting on would show a day
+        // that never happened there, so when the calendar's own last day
+        // disagrees, work every day out through the calendar instead.
+        let start = days[0]
+        if days[41] != start.adding(days: 41, calendar: calendar) {
+            return (0..<42).map { start.adding(days: $0, calendar: calendar) }
+        }
         return days
     }
 
