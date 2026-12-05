@@ -52,6 +52,8 @@ public struct DayPlannerView: View {
         .overlay { DragOverlay(drag: drag) }
         .animation(.easeOut(duration: 0.15), value: drag.isDragging)
         .coordinateSpace(name: windowSpace)
+        // After the first frame, so it never delays the window.
+        .task { CookieGlyph.preload() }
         #if os(iOS)
         // Touch drags use the system's drag and drop, which outlives the
         // row it started from when the list switches days. The whole screen

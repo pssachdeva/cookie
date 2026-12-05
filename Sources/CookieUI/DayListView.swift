@@ -83,6 +83,13 @@ public struct EntryBar: View {
     }
 }
 
+/// The rows a day's list shows, compared to decide when to animate it.
+private struct ShownRows: Equatable {
+    var active: [TaskItem]
+    var completed: [TaskItem]
+    var earlier: [TaskItem]
+}
+
 public struct DayListView: View {
     @Environment(TaskStore.self) private var store
     @Environment(DayNavigation.self) private var navigation
@@ -165,7 +172,10 @@ public struct DayListView: View {
             }
             // Extra room so the last row clears the window's rounded corner.
             .padding(.bottom, 28)
-            .animation(.snappy(duration: 0.3), value: store.tasks)
+            // Keyed to this day's rows, not every task: a change elsewhere
+            // (a sync, another day) neither animates this list nor makes
+            // SwiftUI compare the whole task list on every render.
+            .animation(.snappy(duration: 0.3), value: ShownRows(active: active, completed: completed, earlier: earlier))
         }
         #if os(iOS)
         // Dragging the list down tucks the keyboard away with the finger.
@@ -381,7 +391,7 @@ struct TaskRow: View {
     @State private var width: CGFloat = 0
     @State private var dragStarted = false
 
-    private var isBeingDragged: Bool { drag.session?.taskID == task.id }
+    private var isBeingDragged: Bool { drag.draggedTaskID == task.id }
 
     init(task: TaskItem, showsDate: Bool, onDelete: @escaping (UUID) -> Void) {
         self.task = task
@@ -894,6 +904,16 @@ private struct CheckPressStyle: ButtonStyle {
 /// the bundle; on the iPhone, the "Cookie" image in the app's asset catalog,
 /// rendered from the same SVG.
 struct CookieGlyph: View {
+    /// Decodes the cookie ahead of its first use, which otherwise lands in
+    /// the first frame of the first drag.
+    static func preload() {
+        #if os(macOS)
+        _ = image?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        #else
+        _ = UIImage(named: "Cookie")?.preparingForDisplay()
+        #endif
+    }
+
     #if os(macOS)
     private static let image: NSImage? = {
         if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "svg"),

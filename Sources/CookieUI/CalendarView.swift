@@ -48,9 +48,15 @@ struct CalendarView: View {
             .accessibilityHidden(collapsed)
         }
         .reportFrame { drag.calendarFrame = $0 }
-        .onAppear { collapsed = storedCollapsed }
+        .onAppear {
+            collapsed = storedCollapsed
+            drag.calendarCollapsed = collapsed
+        }
         // Hidden cells must stop being drop targets.
-        .onChange(of: collapsed) { _, isCollapsed in if isCollapsed { drag.cellFrames = [:] } }
+        .onChange(of: collapsed) { _, isCollapsed in
+            drag.calendarCollapsed = isCollapsed
+            if isCollapsed { drag.cellFrames = [:] }
+        }
     }
 
     /// Weekday letters and the month grid, with the month slide.
@@ -75,6 +81,7 @@ struct CalendarView: View {
         let days = month.gridDays()
         return MonthGridView(
             month: month,
+            days: days,
             selected: navigation.selectedDay,
             today: navigation.today,
             unfinished: store.daysWithUnfinished(from: days[0], through: days[days.count - 1]),
@@ -263,6 +270,8 @@ struct MonthGridView: View {
     @AppStorage(CalendarSizeHandle.key) private var rowHeight = CalendarSizeHandle.defaultRowHeight
     #endif
     let month: CalendarMonth
+    /// The month's 42 grid days, worked out once by the calendar.
+    let days: [CalendarDay]
     let selected: CalendarDay
     let today: CalendarDay
     let unfinished: Set<CalendarDay>
@@ -276,7 +285,6 @@ struct MonthGridView: View {
     var body: some View {
         // Six fixed-height rows of seven expanding cells. Fixed height keeps
         // the calendar compact regardless of window height.
-        let days = month.gridDays()
         VStack(spacing: 0) {
             ForEach(0..<6, id: \.self) { row in
                 HStack(spacing: 0) {
