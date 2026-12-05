@@ -24,5 +24,6 @@ let package = Package(
         .executableTarget(name: "CookieApp", dependencies: ["CookieCore", "CookieUI"]),
         .testTarget(name: "CookieCoreTests", dependencies: ["CookieCore"]),
         .testTarget(name: "CookieSyncTests", dependencies: ["CookieSync"]),
+        .testTarget(name: "CookieUITests", dependencies: ["CookieUI"]),
     ]
 )

@@ -94,6 +94,7 @@ public struct DayListView: View {
     @Environment(TaskStore.self) private var store
     @Environment(DayNavigation.self) private var navigation
     @Environment(DragController.self) private var drag
+    @Environment(CompletionBatch.self) private var completions
     @Environment(\.undoManager) private var undoManager
     @Environment(\.isCurrentDayPage) private var isCurrentPage
     // Animated @State mirrors of the persisted section states; see
@@ -205,8 +206,8 @@ public struct DayListView: View {
         .onChange(of: storedEarlierExpanded) { _, value in earlierExpanded = value }
         // A row checked just before the list changes days is still rolling;
         // complete it now rather than show it unchecked again.
-        .onDisappear { CompletionBatch.flushNow() }
-        .onChange(of: isCurrentPage) { _, current in if !current { CompletionBatch.flushNow() } }
+        .onDisappear { completions.flushNow() }
+        .onChange(of: isCurrentPage) { _, current in if !current { completions.flushNow() } }
     }
 
     private var dayHeader: some View {
@@ -345,6 +346,7 @@ struct TaskRow: View {
     @Environment(TaskStore.self) private var store
     @Environment(DayNavigation.self) private var navigation
     @Environment(DragController.self) private var drag
+    @Environment(CompletionBatch.self) private var completions
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.undoManager) private var undoManager
     @Environment(\.isCurrentDayPage) private var isCurrentPage
@@ -697,7 +699,7 @@ struct TaskRow: View {
         }
         // 3. The row clears, together with any others checked off in quick
         //    succession.
-        CompletionBatch.complete(task.id, in: store, after: 0.95)
+        completions.complete(task.id, in: store, after: 0.95)
     }
 }
 
@@ -705,37 +707,53 @@ struct TaskRow: View {
 /// then clears them together. Clearing each one as its own roll finished
 /// moved the rows below mid-tap, so the next check could miss or land on
 /// the wrong task.
+///
+/// One per window, so closing the menu bar panel or changing days in one
+/// window never clears rows still rolling in the other.
 @MainActor
-enum CompletionBatch {
+@Observable
+public final class CompletionBatch {
     /// Each task with the moment it was checked, so the Completed section
     /// keeps the order they were checked off in.
-    private static var pending: [(id: UUID, at: Date)] = []
-    private static var flush: DispatchWorkItem?
-    private static weak var store: TaskStore?
+    @ObservationIgnored private var pending: [(id: UUID, at: Date)] = []
+    @ObservationIgnored private var flush: DispatchWorkItem?
+    @ObservationIgnored private weak var store: TaskStore?
 
-    /// Marks `id` completed once `delay` has passed with no further check;
-    /// each new check restarts the wait for the whole batch.
-    static func complete(_ id: UUID, in store: TaskStore, after delay: TimeInterval) {
+    /// Every batch alive, so all of them can be completed at quit.
+    private static let all = NSHashTable<CompletionBatch>.weakObjects()
+
+    public init() {
+        Self.all.add(self)
+    }
+
+    /// Marks `id` completed once `delay` has passed with no further check
+    /// in this window; each new check restarts the wait for the whole batch.
+    func complete(_ id: UUID, in store: TaskStore, after delay: TimeInterval) {
         self.store = store
         pending.append((id, .now))
         flush?.cancel()
-        let work = DispatchWorkItem {
-            withAnimation(.easeOut(duration: 0.3)) { commit() }
+        let work = DispatchWorkItem { [weak self] in
+            withAnimation(.easeOut(duration: 0.3)) { self?.commit() }
         }
         flush = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     /// Completes whatever is still waiting, without the wait. Until then a
-    /// check lives only here, so this runs before the tasks are saved at
-    /// quit or on the way to the background, and when the rows that were
-    /// rolling leave the screen.
-    static func flushNow() {
+    /// check lives only here, so this runs when the rows that were rolling
+    /// leave the screen.
+    func flushNow() {
         flush?.cancel()
         commit()
     }
 
-    private static func commit() {
+    /// Completes what every window still holds: before the tasks are saved
+    /// at quit or on the way to the background.
+    static func flushAll() {
+        for batch in all.allObjects { batch.flushNow() }
+    }
+
+    private func commit() {
         let batch = pending
         pending = []
         flush = nil

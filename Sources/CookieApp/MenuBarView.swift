@@ -9,6 +9,7 @@ import CookieUI
 struct MenuBarView: View {
     @State private var navigation: DayNavigation
     @State private var drag: DragController
+    @State private var completions = CompletionBatch()
     @State private var draft = ""
     @State private var panel: NSWindow?
     @State private var panelVisible = false
@@ -48,6 +49,7 @@ struct MenuBarView: View {
         .coordinateSpace(name: windowSpace)
         .environment(navigation)
         .environment(drag)
+        .environment(completions)
         .background(WindowReader { panel = $0 })
         .onExitCommand { dismissPanel() }
         // The panel stays alive between openings and doesn't take the

@@ -62,8 +62,8 @@ public final class CookieModel {
     /// background, where it may be ended without further notice.
     public func flush() {
         // A task checked a moment ago is still rolling off its row and not
-        // yet completed in the store.
-        CompletionBatch.flushNow()
+        // yet completed in the store, in any window.
+        CompletionBatch.flushAll()
         if let sync {
             // The task file, then the sync state that depends on it.
             sync.flush()
