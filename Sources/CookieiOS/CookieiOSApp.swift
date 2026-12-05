@@ -52,22 +52,29 @@ struct CookieiOSApp: App {
 /// back, as iOS requires.
 @MainActor
 private final class BackgroundSend {
+    /// Which start the current background task and work belong to. A
+    /// send cancelled by a newer start still finishes later; it must not
+    /// end the newer one's background task.
+    private var token = 0
     private var id = UIBackgroundTaskIdentifier.invalid
     private var work: Task<Void, Never>?
 
     func start(_ body: @escaping @MainActor () async -> Void) {
         // One at a time: a quick return and leave ends the earlier one.
-        finish(cancelling: true)
+        finish(token, cancelling: true)
+        token += 1
+        let mine = token
         id = UIApplication.shared.beginBackgroundTask(withName: "Send changes to iCloud") { [weak self] in
-            MainActor.assumeIsolated { self?.finish(cancelling: true) }
+            MainActor.assumeIsolated { self?.finish(mine, cancelling: true) }
         }
         work = Task { [weak self] in
             await body()
-            self?.finish(cancelling: false)
+            self?.finish(mine, cancelling: false)
         }
     }
 
-    private func finish(cancelling: Bool) {
+    private func finish(_ mine: Int, cancelling: Bool) {
+        guard mine == token else { return }
         if cancelling { work?.cancel() }
         work = nil
         guard id != .invalid else { return }
