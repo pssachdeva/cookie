@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// A calendar date with no time or time zone. Tasks are assigned to one of
 /// these, never to a `Date`, so an assignment can't drift across midnight
@@ -55,7 +56,50 @@ extension Calendar {
     /// Gregorian year, month, and day; read through a device's Buddhist or
     /// Hebrew calendar, today would be written with that calendar's year
     /// and month and land centuries away on every other device.
-    public static var planner: Calendar {
+    ///
+    /// Built once and kept until the time zone or the locale changes: it is
+    /// read for every day a view or a drag works out.
+    public static var planner: Calendar { PlannerCalendar.shared.calendar }
+}
+
+/// Holds the planner calendar between changes of time zone and locale.
+final class PlannerCalendar: Sendable {
+    static let shared = PlannerCalendar()
+
+    private let cached = Mutex<Calendar?>(nil)
+
+    private init() {
+        let names: [Notification.Name] = [
+            .NSSystemTimeZoneDidChange,
+            NSLocale.currentLocaleDidChangeNotification,
+        ]
+        for name in names {
+            // Never removed: this lives as long as the app.
+            _ = NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in
+                PlannerCalendar.shared.reset()
+            }
+        }
+    }
+
+    var calendar: Calendar {
+        cached.withLock { cached in
+            if let cached { return cached }
+            let calendar = Self.make()
+            cached = calendar
+            return calendar
+        }
+    }
+
+    /// Forgets the calendar, so the next read builds it from the current
+    /// time zone and locale.
+    func reset() {
+        // Foundation keeps the system time zone too; refresh it first in
+        // case this runs before Foundation hears of the change.
+        NSTimeZone.resetSystemTimeZone()
+        cached.withLock { $0 = nil }
+    }
+
+    private static func make() -> Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.locale = .current
         calendar.timeZone = .current
@@ -99,8 +143,28 @@ public struct CalendarMonth: Hashable, Comparable, Codable, Sendable {
         let first = firstDay.date(in: calendar)
         let weekday = calendar.component(.weekday, from: first)
         let leading = (weekday - calendar.firstWeekday + 7) % 7
-        let start = firstDay.adding(days: -leading, calendar: calendar)
-        return (0..<42).map { start.adding(days: $0, calendar: calendar) }
+        // Counted on from the first cell rather than worked out through the
+        // calendar 42 times: a day after the last of its month is the first
+        // of the next.
+        var day = firstDay.adding(days: -leading, calendar: calendar)
+        var monthLength = day.calendarMonth.length(in: calendar)
+        var days: [CalendarDay] = []
+        days.reserveCapacity(42)
+        for _ in 0..<42 {
+            days.append(day)
+            if day.day < monthLength {
+                day.day += 1
+            } else {
+                day = day.calendarMonth.adding(months: 1, calendar: calendar).firstDay
+                monthLength = day.calendarMonth.length(in: calendar)
+            }
+        }
+        return days
+    }
+
+    /// How many days the month has.
+    func length(in calendar: Calendar) -> Int {
+        calendar.range(of: .day, in: .month, for: firstDay.date(in: calendar))?.count ?? 31
     }
 
     public static func < (lhs: CalendarMonth, rhs: CalendarMonth) -> Bool {

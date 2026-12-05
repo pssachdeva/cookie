@@ -43,7 +43,15 @@ public final class DragController {
     static let cellDwell: TimeInterval = 0.35
     static let arrowDwell: TimeInterval = 0.5
 
-    private(set) var session: Session?
+    private(set) var session: Session? {
+        didSet {
+            // Kept apart from the session, whose location changes on every
+            // pointer move: rows only need to know which one is lifted.
+            if session?.taskID != draggedTaskID { draggedTaskID = session?.taskID }
+        }
+    }
+    /// The task being dragged, if any.
+    private(set) var draggedTaskID: UUID?
 
     // Geometry reported by views, in the "window" coordinate space.
     var cellFrames: [CalendarDay: CGRect] = [:]
@@ -64,6 +72,12 @@ public final class DragController {
     /// Whether resting on the arrows steps days rather than months. The
     /// menu bar panel has no calendar, so its arrows always step days.
     public var arrowsStepDays = false
+    /// Whether the calendar is folded away, set by the calendar view: no
+    /// day cells are targets then, and the arrows step days.
+    @ObservationIgnored var calendarCollapsed = false
+    /// The displayed month's 42 days, kept until the month changes, so a
+    /// pointer move doesn't work them out again.
+    @ObservationIgnored private var visibleGrid: (month: CalendarMonth, days: [CalendarDay])?
 
     // Hover state.
     private(set) var hoverKey: AnyHashable?
@@ -95,7 +109,7 @@ public final class DragController {
         self.store = store
     }
 
-    public var isDragging: Bool { session != nil }
+    public var isDragging: Bool { draggedTaskID != nil }
 
     /// Whether the drag is over the calendar, where it's carried as a
     /// cookie rather than a card.
@@ -277,11 +291,18 @@ public final class DragController {
 
     private func hitCell(at p: CGPoint) -> CalendarDay? {
         // No targets while the calendar is folded away.
-        guard !UserDefaults.standard.bool(forKey: "calendarCollapsed") else { return nil }
+        guard !calendarCollapsed else { return nil }
         // Only the displayed month's cells count; an outgoing month's cells
         // can still report frames while they slide away.
-        let visible = navigation.displayedMonth.gridDays()
-        return visible.first { cellFrames[$0]?.contains(p) == true }
+        return visibleDays.first { cellFrames[$0]?.contains(p) == true }
+    }
+
+    private var visibleDays: [CalendarDay] {
+        let month = navigation.displayedMonth
+        if let visibleGrid, visibleGrid.month == month { return visibleGrid.days }
+        let days = month.gridDays()
+        visibleGrid = (month, days)
+        return days
     }
 
     private func orderedRowFrames(excluding id: UUID) -> [CGRect] {
@@ -314,14 +335,14 @@ public final class DragController {
         } else if previousMonthFrame.contains(p) {
             key = "previousMonth"
             delay = Self.arrowDwell
-            action = { [navigation, arrowsStepDays] in
-                withAnimation(.snappy(duration: 0.3)) { Self.stepArrow(navigation, by: -1, days: arrowsStepDays) }
+            action = { [weak self] in
+                withAnimation(.snappy(duration: 0.3)) { self?.stepArrow(by: -1) }
             }
         } else if nextMonthFrame.contains(p) {
             key = "nextMonth"
             delay = Self.arrowDwell
-            action = { [navigation, arrowsStepDays] in
-                withAnimation(.snappy(duration: 0.3)) { Self.stepArrow(navigation, by: 1, days: arrowsStepDays) }
+            action = { [weak self] in
+                withAnimation(.snappy(duration: 0.3)) { self?.stepArrow(by: 1) }
             }
         } else {
             key = nil
@@ -340,8 +361,8 @@ public final class DragController {
 
     /// Mirrors the header arrows: months while the grid is shown, days when
     /// the calendar is collapsed or there is none.
-    private static func stepArrow(_ navigation: DayNavigation, by amount: Int, days: Bool) {
-        if days || UserDefaults.standard.bool(forKey: "calendarCollapsed") {
+    private func stepArrow(by amount: Int) {
+        if arrowsStepDays || calendarCollapsed {
             navigation.select(navigation.selectedDay.adding(days: amount))
         } else {
             navigation.showMonth(navigation.displayedMonth.adding(months: amount))

@@ -194,6 +194,37 @@ struct CalendarMathTests {
         #expect(grid.last == CalendarDay(year: 2026, month: 10, day: 11))
     }
 
+    /// The grid is counted on from its first day; it must match working out
+    /// every day through the calendar, for every first weekday, across
+    /// leap years and year ends.
+    @Test func gridMatchesDayByDayMath() {
+        for firstWeekday in 1...7 {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+            calendar.firstWeekday = firstWeekday
+            var month = CalendarMonth(year: 2023, month: 1)
+            while month < CalendarMonth(year: 2033, month: 1) {
+                let first = month.firstDay.date(in: calendar)
+                let leading = (calendar.component(.weekday, from: first) - firstWeekday + 7) % 7
+                let start = month.firstDay.adding(days: -leading, calendar: calendar)
+                let expected = (0..<42).map { start.adding(days: $0, calendar: calendar) }
+                #expect(month.gridDays(calendar: calendar) == expected, "\(month) from weekday \(firstWeekday)")
+                month = month.adding(months: 1, calendar: calendar)
+            }
+        }
+    }
+
+    @Test func plannerCalendarIsKeptAndRebuiltOnReset() {
+        let calendar = Calendar.planner
+        #expect(calendar.identifier == .gregorian)
+        #expect(calendar.timeZone == .current)
+        #expect(calendar.firstWeekday == Calendar.current.firstWeekday)
+        // A time zone or locale change forgets it; the next read is built
+        // the same way from the current settings.
+        NotificationCenter.default.post(name: .NSSystemTimeZoneDidChange, object: nil)
+        #expect(Calendar.planner == calendar)
+    }
+
     /// A device set to the Buddhist calendar is in the year 2569 when
     /// others are in 2026. Days are saved as Gregorian, so they must not
     /// be read through the device's own calendar.
