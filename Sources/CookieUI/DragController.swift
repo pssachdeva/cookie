@@ -75,9 +75,9 @@ public final class DragController {
     /// Whether the calendar is folded away, set by the calendar view: no
     /// day cells are targets then, and the arrows step days.
     @ObservationIgnored var calendarCollapsed = false
-    /// The displayed month's 42 days, kept until the month changes, so a
-    /// pointer move doesn't work them out again.
-    @ObservationIgnored private var visibleGrid: (month: CalendarMonth, days: [CalendarDay])?
+    /// The 42 days the calendar shows, as it laid them out, so hit testing
+    /// matches what is on screen without working the grid out again.
+    @ObservationIgnored private var liveGrid: (month: CalendarMonth, days: [CalendarDay])?
 
     // Hover state.
     private(set) var hoverKey: AnyHashable?
@@ -292,17 +292,36 @@ public final class DragController {
     private func hitCell(at p: CGPoint) -> CalendarDay? {
         // No targets while the calendar is folded away.
         guard !calendarCollapsed else { return nil }
-        // Only the displayed month's cells count; an outgoing month's cells
-        // can still report frames while they slide away.
         return visibleDays.first { cellFrames[$0]?.contains(p) == true }
     }
 
+    /// The calendar day under `p`, if any. Internal for tests.
+    func calendarDay(at p: CGPoint) -> CalendarDay? { hitCell(at: p) }
+
     private var visibleDays: [CalendarDay] {
         let month = navigation.displayedMonth
-        if let visibleGrid, visibleGrid.month == month { return visibleGrid.days }
-        let days = month.gridDays()
-        visibleGrid = (month, days)
-        return days
+        if let liveGrid, liveGrid.month == month { return liveGrid.days }
+        // A new month whose grid hasn't been shown yet.
+        return month.gridDays()
+    }
+
+    /// Called by the calendar when it shows a month's grid (a new month, or
+    /// the same month laid out from another first weekday). Frames of days
+    /// no longer shown are dropped, so they stop being targets and don't
+    /// pile up month after month.
+    func showGrid(_ days: [CalendarDay], of month: CalendarMonth) {
+        liveGrid = (month, days)
+        let shown = Set(days)
+        cellFrames = cellFrames.filter { shown.contains($0.key) }
+    }
+
+    /// A calendar cell's frame. Only the displayed month's grid reports:
+    /// an outgoing month's cells keep reporting while they slide away, and
+    /// would put the days it shares with the new month (its trailing and
+    /// leading days) where they no longer are.
+    func reportCell(_ day: CalendarDay, of month: CalendarMonth, frame: CGRect) {
+        guard month == navigation.displayedMonth else { return }
+        cellFrames[day] = frame
     }
 
     private func orderedRowFrames(excluding id: UUID) -> [CGRect] {
