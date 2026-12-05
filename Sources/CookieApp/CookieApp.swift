@@ -4,12 +4,12 @@ import CookieUI
 
 @main
 struct CookieApp: App {
-    @State private var store: TaskStore
+    @State private var model: CookieModel
     @AppStorage("insertAtTop") private var insertAtTop = false
 
     init() {
         let model = CookieModel()
-        _store = State(initialValue: model.store)
+        _model = State(initialValue: model)
 
         let center = NotificationCenter.default
         // Flush a pending save so a change made just before quitting lands.
@@ -39,8 +39,9 @@ struct CookieApp: App {
         // With the menu bar item present, closing this window leaves the app
         // running; Command-Q quits both.
         Window("Cookie", id: "main") {
-            MainWindowView(store: store)
-                .environment(store)
+            MainWindowView(store: model.store)
+                .environment(model.store)
+                .environment(\.saveProblem, model.saveProblem)
                 .tint(.cookieAccent)
                 .onChange(of: insertAtTop, initial: true, applyInsertion)
         }
@@ -49,8 +50,9 @@ struct CookieApp: App {
         .defaultSize(width: 360, height: 680)
 
         MenuBarExtra {
-            MenuBarView(store: store)
-                .environment(store)
+            MenuBarView(store: model.store)
+                .environment(model.store)
+                .environment(\.saveProblem, model.saveProblem)
                 .tint(.cookieAccent)
                 .onChange(of: insertAtTop, initial: true, applyInsertion)
         } label: {
@@ -66,7 +68,7 @@ struct CookieApp: App {
     }
 
     private func applyInsertion(_: Bool, _ top: Bool) {
-        store.insertion = top ? .top : .bottom
+        model.store.insertion = top ? .top : .bottom
     }
 }
 

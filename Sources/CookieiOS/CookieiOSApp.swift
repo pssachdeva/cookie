@@ -13,6 +13,7 @@ struct CookieiOSApp: App {
         WindowGroup {
             DayPlannerView(store: model.store)
                 .environment(model.store)
+                .environment(\.saveProblem, model.saveProblem)
                 .tint(.cookieAccent)
                 .onChange(of: insertAtTop, initial: true) { _, top in
                     model.store.insertion = top ? .top : .bottom
