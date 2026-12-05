@@ -56,6 +56,8 @@ scripts/build-app.sh --run
 
 This assembles `build/Cookie.app` and opens it. Pass `--release` for an optimized build.
 
+The unsigned and signed builds share a bundle identifier and the same `tasks.json`. Run only one at a time: each writes the file from what it holds and doesn't notice changes made by the other, so the last to save wins.
+
 Run the tests with:
 
 ```bash
