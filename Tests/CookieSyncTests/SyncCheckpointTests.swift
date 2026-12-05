@@ -125,4 +125,37 @@ struct SyncCheckpointTests {
         #expect(TaskFile(url: taskFile.url).load().count == 20)
         #expect(!taskFile.hasUnsavedChanges)
     }
+
+    @Test func flushWritesOnlyWhatIsWaiting() throws {
+        try withTempDir { dir in
+            let stateFile = SyncStateFile(url: dir.appending(path: "sync-state.plist"))
+            let taskFile = TaskFile(url: dir.appending(path: "tasks.json"), saveDelay: .seconds(60))
+            let store = TaskStore()
+            let checkpoint = SyncCheckpoint(stateFile: stateFile, taskFile: taskFile, tasks: { store.tasks })
+            let item = TaskItem(text: "x", day: sep24, order: 0)
+
+            // An idle quit writes neither file.
+            #expect(checkpoint.flush(stateDescribing(item)))
+            #expect(!FileManager.default.fileExists(atPath: stateFile.url.path()))
+            #expect(!FileManager.default.fileExists(atPath: taskFile.url.path()))
+
+            // A state that was asked for, and a change, are both written.
+            let added = store.add("new", to: sep24)!
+            taskFile.scheduleSave { store.tasks }
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir.path())
+            checkpoint.save(stateDescribing(added))
+            TaskFile.queue.sync {}
+            #expect(checkpoint.isPending)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path())
+            #expect(checkpoint.flush(stateDescribing(added)))
+            #expect(!checkpoint.isPending)
+            #expect(stateFile.load().records[added.id] != nil)
+            #expect(TaskFile(url: taskFile.url).load().map(\.id) == [added.id])
+
+            // Once both are on disk, another flush writes neither.
+            try FileManager.default.removeItem(at: stateFile.url)
+            #expect(checkpoint.flush(stateDescribing(added)))
+            #expect(!FileManager.default.fileExists(atPath: stateFile.url.path()))
+        }
+    }
 }

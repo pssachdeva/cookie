@@ -376,7 +376,7 @@ public final class CloudSync: CKSyncEngineDelegate {
     /// Saves the task file and then the sync state now, and waits. Called
     /// at quit and on the way to the background.
     public func flush() {
-        checkpoint.saveNow(state)
+        checkpoint.flush(state)
     }
 }
 
@@ -447,6 +447,21 @@ final class SyncCheckpoint {
                 }
             }
         }
+    }
+
+    /// At quit or on the way to the background: writes the task file if it
+    /// has unsaved changes, then `state` if a save of it isn't known to be
+    /// on disk, and waits. An idle quit writes neither. Returns whether
+    /// both are now on disk.
+    @discardableResult
+    func flush(_ state: SyncState) -> Bool {
+        guard taskFile.flush(tasks()) else { return false }
+        guard isPending else { return true }
+        waiting = nil
+        let stateFile = stateFile
+        guard taskFile.writeQueue.sync(execute: { stateFile.save(state) }) else { return false }
+        savedRequest = requested
+        return true
     }
 
     /// Saves the task file and then `state` now, after anything already
