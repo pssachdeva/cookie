@@ -192,6 +192,60 @@ struct TaskFileTests {
         }
     }
 
+    @Test func scheduledSavesAreWrittenOffTheMainThread() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "cookie-tests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appending(path: "tasks.json")
+        let store = TaskStore()
+        store.add("saved in the background", to: sep17)
+        let file = TaskFile(url: url, saveDelay: .milliseconds(1))
+        file.scheduleSave { store.tasks }
+        #expect(file.hasUnsavedChanges)
+        // Long enough for the delay, the write on the queue, and the
+        // report back to the main actor.
+        for _ in 0..<100 where file.hasUnsavedChanges {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!file.hasUnsavedChanges)
+        #expect(TaskFile(url: url).load().map(\.text) == ["saved in the background"])
+    }
+
+    @Test func aFlushLandsAfterAnOlderWriteStillQueued() throws {
+        try withTempFile { url in
+            let store = TaskStore()
+            store.add("older", to: sep17)
+            let file = TaskFile(url: url, saveDelay: .seconds(60))
+            file.scheduleSave { store.tasks }
+            // An older snapshot already on its way to disk...
+            let older = try #require(file.takeWrite(store.tasks))
+            TaskFile.queue.async { _ = older.perform() }
+            // ...and a newer change flushed at once, as at quit.
+            store.add("newer", to: sep17)
+            file.scheduleSave { store.tasks }
+            #expect(file.flush(store.tasks))
+            TaskFile.queue.sync {}
+            #expect(TaskFile(url: url).load().map(\.text) == ["older", "newer"])
+        }
+    }
+
+    @Test func aFailedWriteIsTriedAgainAtTheNextFlush() throws {
+        try withTempFile { url in
+            let dir = url.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let store = TaskStore()
+            store.add("kept until it can be written", to: sep17)
+            let file = TaskFile(url: url, saveDelay: .seconds(60))
+            file.scheduleSave { store.tasks }
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir.path())
+            #expect(!file.flush(store.tasks))
+            #expect(file.hasUnsavedChanges)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path())
+            #expect(file.flush(store.tasks))
+            #expect(!file.hasUnsavedChanges)
+            #expect(TaskFile(url: url).load().map(\.text) == ["kept until it can be written"])
+        }
+    }
+
     @Test func oldDeletedTasksArePurged() {
         let now = Date.now
         let store = TaskStore()
