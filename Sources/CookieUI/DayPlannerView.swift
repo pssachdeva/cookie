@@ -30,6 +30,8 @@ public struct DayPlannerView: View {
                 .padding(.horizontal, 10)
                 .background(Color.calendarSurface.ignoresSafeArea(edges: .top))
 
+            SaveProblemBanner(insets: EdgeInsets(top: 10, leading: 12, bottom: 0, trailing: 12))
+
             EntryBar(draft: $draft, day: navigation.selectedDay)
                 .padding(.horizontal, 12)
                 .padding(.top, 10)

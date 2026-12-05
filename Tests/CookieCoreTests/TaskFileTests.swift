@@ -42,15 +42,121 @@ struct TaskFileTests {
         }
     }
 
-    @Test func unreadableFileIsMovedAsideNotOverwritten() throws {
+    @Test func unparsableFileIsMovedAsideNotOverwritten() throws {
         try withTempFile { url in
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data("not json".utf8).write(to: url)
 
-            #expect(TaskFile(url: url).load().isEmpty)
+            let file = TaskFile(url: url)
+            #expect(file.load().isEmpty)
+            // Its contents are safe beside it, so saving goes on.
+            #expect(file.loadProblem == nil)
             let siblings = try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path())
             #expect(siblings.contains { $0.hasPrefix("tasks-unreadable-") })
             #expect(!FileManager.default.fileExists(atPath: url.path()))
+        }
+    }
+
+    @Test func fileThatCannotBeReadIsNeverReplaced() throws {
+        try withTempFile { url in
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let original = Data("{\"version\": 1, \"tasks\": []}".utf8)
+            try original.write(to: url)
+            try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: url.path())
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path()) }
+
+            let file = TaskFile(url: url)
+            #expect(file.load().isEmpty)
+            #expect(file.loadProblem == .unreadable)
+            let store = TaskStore()
+            store.add("made while the file was unreadable", to: sep17)
+            file.scheduleSave { store.tasks }
+            #expect(file.flush(store.tasks) == false)
+            #expect(file.saveNow(store.tasks) == false)
+
+            try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path())
+            #expect(try Data(contentsOf: url) == original)
+        }
+    }
+
+    @Test func fileInAFolderThatCannotBeEnteredIsNotMissing() throws {
+        try withTempFile { url in
+            let dir = url.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data("{\"version\": 1, \"tasks\": []}".utf8).write(to: url)
+            try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: dir.path())
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path()) }
+
+            let file = TaskFile(url: url)
+            #expect(file.load().isEmpty)
+            #expect(file.loadProblem == .unreadable)
+            #expect(!file.canSave)
+        }
+    }
+
+    @Test func fileThatCannotBeMovedAsideIsNeverReplaced() throws {
+        try withTempFile { url in
+            let dir = url.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let original = Data("not json".utf8)
+            try original.write(to: url)
+            // A folder that can't be written to: the file can't be moved.
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir.path())
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path()) }
+
+            let file = TaskFile(url: url)
+            #expect(file.load().isEmpty)
+            #expect(file.loadProblem == .undecodable)
+            #expect(file.saveNow([TaskItem(text: "x", day: sep17, order: 0)]) == false)
+            #expect(try Data(contentsOf: url) == original)
+        }
+    }
+
+    @Test func newerVersionLoadsButIsNeverRewritten() throws {
+        try withTempFile { url in
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let json = """
+            {"version": 2, "futureField": true, "tasks": [{"id": "B39820B9-1FA4-43A2-9140-8FFC65580190",
+              "text": "from the future", "day": {"year": 2026, "month": 9, "day": 24}, "order": 0,
+              "createdAt": "2026-09-25T04:59:14.719Z", "modifiedAt": "2026-09-25T05:00:00.000Z"}]}
+            """
+            let original = Data(json.utf8)
+            try original.write(to: url)
+
+            let file = TaskFile(url: url)
+            let tasks = file.load()
+            #expect(tasks.map(\.text) == ["from the future"])
+            #expect(file.loadProblem == .newerVersion(2))
+            let store = TaskStore(tasks: tasks)
+            store.add("new", to: sep17)
+            file.scheduleSave { store.tasks }
+            #expect(file.flush(store.tasks) == false)
+            #expect(try Data(contentsOf: url) == original)
+        }
+    }
+
+    @Test func flushWithoutChangesLeavesTheFileAlone() throws {
+        try withTempFile { url in
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let original = Data("{\"version\": 1, \"tasks\": []}".utf8)
+            try original.write(to: url)
+
+            let file = TaskFile(url: url)
+            #expect(file.load().isEmpty)
+            // A quit with no edits: nothing is written, whatever is passed.
+            #expect(file.flush([TaskItem(text: "not saved", day: sep17, order: 0)]))
+            #expect(try Data(contentsOf: url) == original)
+        }
+    }
+
+    @Test func flushWritesAScheduledChangeAtOnce() throws {
+        try withTempFile { url in
+            let store = TaskStore()
+            store.add("pending", to: sep17)
+            let file = TaskFile(url: url, saveDelay: .seconds(60))
+            file.scheduleSave { store.tasks }
+            #expect(file.flush(store.tasks))
+            #expect(TaskFile(url: url).load().map(\.text) == ["pending"])
         }
     }
 

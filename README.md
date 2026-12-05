@@ -66,7 +66,7 @@ The scripts point `DEVELOPER_DIR` at `/Applications/Xcode.app` unless it's alrea
 
 ## Where tasks are stored
 
-Tasks are saved as JSON at `~/Library/Application Support/Cookie/tasks.json`, a moment after each change and again when the app quits. The file is plain, readable JSON. If it ever can't be read, the app moves it aside as `tasks-unreadable-<timestamp>.json` instead of overwriting it. With iCloud sync on, tasks missing from the file (because it was removed, unreadable, or restored from an older copy) are fetched from iCloud again; they are never deleted there. Deleted tasks are kept for 30 days, so undo works, and then dropped.
+Tasks are saved as JSON at `~/Library/Application Support/Cookie/tasks.json`, a moment after each change and again when the app quits. The file is plain, readable JSON, and it is only written when something changed. If it can't be parsed, the app moves it aside as `tasks-unreadable-<timestamp>-<tag>.json` and starts empty. If it can't be read at all, can't be moved aside, or was written by a newer version of Cookie, the app leaves it where it is, shows a warning, and saves and syncs nothing for the rest of that run. With iCloud sync on, tasks missing from the file (because it was removed, unreadable, or restored from an older copy) are fetched from iCloud again; they are never deleted there. Deleted tasks are kept for 30 days, so undo works, and then dropped.
 
 Three environment variables help during development:
 

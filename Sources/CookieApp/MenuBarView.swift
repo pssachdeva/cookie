@@ -33,6 +33,8 @@ struct MenuBarView: View {
                 .padding(.top, 12)
                 .padding(.bottom, 8)
 
+            SaveProblemBanner(insets: EdgeInsets(top: 0, leading: 12, bottom: 6, trailing: 12))
+
             EntryBar(draft: $draft, day: navigation.selectedDay, focusRequest: focusRequest)
                 .padding(.horizontal, 12)
                 .padding(.bottom, 6)

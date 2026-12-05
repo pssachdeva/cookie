@@ -10,6 +10,9 @@ public final class CookieModel {
     public let store: TaskStore
     public let sync: CloudSync?
     private let file: TaskFile?
+    /// Set when the task file couldn't be loaded as it is, so changes made
+    /// in this run won't be saved. Shown to the person; see `TaskFile.load`.
+    public let saveProblem: TaskFile.LoadProblem?
 
     public init(environment: [String: String] = ProcessInfo.processInfo.environment) {
         // COOKIE_SAMPLE_DATA=1 runs on the prototype's sample tasks, in
@@ -18,6 +21,7 @@ public final class CookieModel {
             store = .sample()
             sync = nil
             file = nil
+            saveProblem = nil
             return
         }
         let file = TaskFile(url: TaskFile.defaultURL())
@@ -25,13 +29,17 @@ public final class CookieModel {
 
         // iCloud sync needs a build signed with the iCloud entitlement, and
         // stays off for scratch data so test tasks never reach iCloud.
-        let syncEnabled = CloudSync.isEntitled
+        // Nor while the task file can't be saved: what this run holds isn't
+        // the person's whole list, and purges or uploads from it would
+        // reach their other devices.
+        let syncEnabled = file.canSave
+            && CloudSync.isEntitled
             && environment["COOKIE_DATA_DIR"] == nil
             && environment["COOKIE_DISABLE_SYNC"] != "1"
         let sync = syncEnabled ? CloudSync(
             store: store,
             stateURL: file.url.deletingLastPathComponent().appending(path: "sync-state.plist"),
-            flushTasks: { [weak store] in if let store { file.saveNow(store.tasks) } }
+            flushTasks: { [weak store] in if let store { file.flush(store.tasks) } }
         ) : nil
 
         store.onChange = { [weak store] change in
@@ -41,12 +49,13 @@ public final class CookieModel {
         }
         // Before sync starts, which is fine: sync writes the purge down as
         // it happens and deletes those records once it is running.
-        store.purgeDeleted(olderThan: TaskFile.deletedRetention)
+        if file.canSave { store.purgeDeleted(olderThan: TaskFile.deletedRetention) }
         sync?.start()
 
         self.store = store
         self.sync = sync
         self.file = file
+        self.saveProblem = file.loadProblem
     }
 
     /// Writes any pending save now. Call when the app quits or goes to the
@@ -55,7 +64,7 @@ public final class CookieModel {
         // A task checked a moment ago is still rolling off its row and not
         // yet completed in the store.
         CompletionBatch.flushNow()
-        file?.saveNow(store.tasks)
+        file?.flush(store.tasks)
     }
 
     /// Asks iCloud for changes, for when the app comes to the front.
