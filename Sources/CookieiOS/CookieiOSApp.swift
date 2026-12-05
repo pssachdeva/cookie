@@ -8,7 +8,6 @@ struct CookieiOSApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @State private var model = CookieModel()
     @State private var backgroundSend = BackgroundSend()
-    @AppStorage("insertAtTop") private var insertAtTop = false
 
     var body: some Scene {
         WindowGroup {
@@ -16,9 +15,6 @@ struct CookieiOSApp: App {
                 .environment(model.store)
                 .environment(\.saveProblem, model.saveProblem)
                 .tint(.cookieAccent)
-                .onChange(of: insertAtTop, initial: true) { _, top in
-                    model.store.insertion = top ? .top : .bottom
-                }
                 .task {
                     // Silent pushes from CloudKit when another device changes
                     // something; the sync engine picks them up itself.
