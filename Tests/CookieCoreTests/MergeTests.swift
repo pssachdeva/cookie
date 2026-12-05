@@ -27,6 +27,55 @@ struct MergeTests {
         }
     }
 
+    @Test func mergeGivesOneResultInAnyOrder() {
+        // Three devices rename the task within three milliseconds. With a
+        // tolerance, neighbors tied and the result depended on the order
+        // the versions met in; whole milliseconds order them strictly.
+        func renamed(_ text: String, afterMilliseconds ms: Double) -> TaskItem {
+            var item = base()
+            item.text = text
+            item.touch(.text, at: t0 + ms / 1000)
+            return item
+        }
+        let versions = [renamed("z", afterMilliseconds: 10), renamed("m", afterMilliseconds: 12), renamed("a", afterMilliseconds: 13)]
+        let orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]
+        for order in orders {
+            let folded = order.dropFirst().reduce(versions[order[0]]) { $0.merged(with: versions[$1]) }
+            #expect(folded.text == "a")
+            #expect(folded.hasSameContent(as: versions[2]))
+        }
+        // Grouped either way.
+        let left = versions[0].merged(with: versions[1]).merged(with: versions[2])
+        let right = versions[0].merged(with: versions[1].merged(with: versions[2]))
+        #expect(left.hasSameContent(as: right))
+    }
+
+    @MainActor @Test func aChangeHereBeatsAFieldFromAClockThatRunsAhead() {
+        let store = TaskStore(tasks: [base()])
+        var remote = base()
+        remote.text = "from a fast clock"
+        remote.touch(.text, at: .now.addingTimeInterval(3600))
+        store.applyRemote([remote])
+
+        store.updateText(taskID, "edited here")
+        let local = store.task(taskID)!
+        #expect(local.fieldTimes.text.milliseconds > remote.fieldTimes.text.milliseconds)
+        // The remote version arriving again doesn't undo the edit.
+        #expect(local.merged(with: remote).text == "edited here")
+        #expect(remote.merged(with: local).text == "edited here")
+    }
+
+    @MainActor @Test func aCheckIsStampedWhenItWasMade() {
+        let store = TaskStore(tasks: [base()])
+        let checkedAt = t0 + 100
+        store.setCompleted(taskID, true, at: checkedAt)
+        store.delete(taskID, at: checkedAt + 5)
+        let task = store.task(taskID)!
+        #expect(task.fieldTimes.completion == checkedAt)
+        #expect(task.completedAt == checkedAt)
+        #expect(task.fieldTimes.deletion == checkedAt + 5)
+    }
+
     @Test func sameFieldLaterChangeWins() {
         var a = base()
         a.text = "earlier"

@@ -22,6 +22,22 @@ struct TaskRecordTests {
         #expect(try #require(TaskRecord.item(from: record)) == task)
     }
 
+    @Test func fieldTimesSurviveMillisecondStorage() throws {
+        let edited = Date(milliseconds: t0.milliseconds + 578)
+        let task = TaskItem(text: "t", day: sep24, order: 0, createdAt: t0, fieldTimes: FieldTimes(all: edited))
+        let sent = try #require(TaskRecord.record(for: task)[TaskRecord.Key.textModified] as? Date)
+        // Whether the server keeps the millisecond by truncating or by
+        // rounding, the time read back is the one sent.
+        let sentMs = sent.timeIntervalSinceReferenceDate * 1000
+        for stored in [sentMs.rounded(.down), sentMs.rounded()] {
+            let back = TaskRecord.localTime(Date(timeIntervalSinceReferenceDate: stored / 1000))
+            #expect(back.milliseconds == edited.milliseconds)
+        }
+        // A time an older version sent a hair under its millisecond.
+        let legacy = Date(timeIntervalSinceReferenceDate: edited.timeIntervalSinceReferenceDate - 1e-7)
+        #expect(TaskRecord.localTime(legacy).milliseconds == edited.milliseconds)
+    }
+
     @Test func clearingAFieldClearsItOnTheRecord() throws {
         var task = TaskItem(text: "Walk Cookie", day: sep24, order: 0, completedAt: t0, createdAt: t0)
         let record = TaskRecord.record(for: task)

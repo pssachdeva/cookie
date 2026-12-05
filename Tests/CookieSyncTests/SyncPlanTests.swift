@@ -123,6 +123,19 @@ struct SyncPlanTests {
         #expect(plan.saves.isEmpty)
     }
 
+    @Test func aServerValueThatWinsATieIsCaughtUp() {
+        // Same time on both sides; the server's text wins the tie, so the
+        // task here is behind even though no time on the server is later.
+        let id = UUID()
+        let local = task("a", id: id)
+        let server = task("b", id: id)
+        #expect(SyncPlan.isBehind(local: local, server: server))
+        #expect(!SyncPlan.isBehind(local: server, server: local))
+        let plan = SyncPlan.startup(tasks: [local], records: known(server), pendingDeletes: [])
+        #expect(plan.stale == [id])
+        #expect(plan.saves.isEmpty)
+    }
+
     @Test func aTaskBothBehindAndAheadIsCaughtUpThenUploaded() {
         let id = UUID()
         let local = task("edited here", id: id, times: times(text: t0 + 30))

@@ -64,9 +64,14 @@ public struct TaskItem: Identifiable, Hashable, Codable, Sendable {
     /// Visible in a list: neither deleted nor completed.
     public var isActive: Bool { !isCompleted && !isDeleted }
 
-    /// Records a change to one group of fields.
+    /// Records a change to one group of fields. The field's time always
+    /// moves forward, even when the clock reads earlier than the time it
+    /// holds (a change arrived from a device whose clock runs ahead), so a
+    /// change made here always wins over what it replaces.
     mutating func touch(_ field: FieldTimes.Field, at date: Date = .now) {
-        fieldTimes[field] = date.roundedToMilliseconds
+        let previous = fieldTimes[field].milliseconds
+        let next = max(date.milliseconds, previous + 1)
+        fieldTimes[field] = Date(milliseconds: next)
         modifiedAt = fieldTimes.latest
     }
 
@@ -103,14 +108,21 @@ public struct TaskItem: Identifiable, Hashable, Codable, Sendable {
         return result
     }
 
+    /// Compares whole milliseconds, which is all the task file and CloudKit
+    /// keep, so this is a total order: merging gives the same result in
+    /// any order and on every device. (A tolerance here would not be:
+    /// three times a millisecond apart could each tie with their neighbor.)
     private static func otherWins(_ mine: Date, _ theirs: Date, tie: Bool) -> Bool {
-        theirs.isLater(than: mine) || (theirs.isSameInstant(as: mine) && tie)
+        let mine = mine.milliseconds, theirs = theirs.milliseconds
+        return theirs > mine || (theirs == mine && tie)
     }
 
     /// Whether two versions of a task hold the same values. Times compare
-    /// as instants, since a time can come back from the task file or
-    /// CloudKit a millisecond off. `modifiedAt` follows from the field
-    /// times, so it isn't compared on its own.
+    /// as instants, allowing for a time that comes back from CloudKit a
+    /// millisecond off, so a task isn't sent again for that alone. Only
+    /// decides whether to send; merging never uses the tolerance.
+    /// `modifiedAt` follows from the field times, so it isn't compared on
+    /// its own.
     public func hasSameContent(as other: TaskItem) -> Bool {
         id == other.id
             && text == other.text
@@ -149,6 +161,15 @@ extension Date {
 
     var roundedToMilliseconds: Date {
         Date(timeIntervalSinceReferenceDate: (timeIntervalSinceReferenceDate * 1000).rounded() / 1000)
+    }
+
+    /// Whole milliseconds since the reference date, rounded.
+    public var milliseconds: Int64 {
+        Int64((timeIntervalSinceReferenceDate * 1000).rounded())
+    }
+
+    public init(milliseconds: Int64) {
+        self.init(timeIntervalSinceReferenceDate: Double(milliseconds) / 1000)
     }
 }
 

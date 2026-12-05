@@ -33,12 +33,11 @@ enum SyncPlan {
         return !local.merged(with: server).hasSameContent(as: server)
     }
 
-    /// Whether the server's copy changed some part of the task after
-    /// `local` did.
+    /// Whether the server's copy holds a change `local` lacks: merging it
+    /// in would change `local`. Covers a server field that wins a tie at
+    /// the same time, which comparing times alone missed.
     static func isBehind(local: TaskItem, server: TaskItem) -> Bool {
-        FieldTimes.Field.allCases.contains {
-            server.fieldTimes[$0].isLater(than: local.fieldTimes[$0])
-        }
+        !local.merged(with: server).hasSameContent(as: local)
     }
 
     /// Compares the store against what the server is known to hold. A record
