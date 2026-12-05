@@ -72,6 +72,11 @@ public final class CookieModel {
         }
     }
 
+    /// Sends waiting changes to iCloud and returns once that is done.
+    public func sendChanges() async {
+        await sync?.sendChangesNow()
+    }
+
     /// Asks iCloud for changes, for when the app comes to the front.
     public func fetchChanges() {
         sync?.fetchChanges()

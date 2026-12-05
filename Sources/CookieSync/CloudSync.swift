@@ -14,7 +14,7 @@ private let log = Logger(subsystem: "com.psachdeva.cookie", category: "sync")
 /// removes tasks another device has purged.
 @MainActor
 public final class CloudSync: CKSyncEngineDelegate {
-    public static let containerIdentifier = "iCloud.com.psachdeva.cookie"
+    public nonisolated static let containerIdentifier = "iCloud.com.psachdeva.cookie"
 
     private let store: TaskStore
     private let database: CKDatabase
@@ -45,16 +45,24 @@ public final class CloudSync: CKSyncEngineDelegate {
         else { return false }
         return services.contains("CloudKit")
         #else
-        // iOS can't read its own entitlements; the provisioning profile it
-        // was installed with lists them instead. Simulator builds and builds
-        // from teams without iCloud have no profile granting it.
-        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
-              let data = try? Data(contentsOf: url),
-              let profile = String(data: data, encoding: .isoLatin1)
-        else { return false }
-        return profile.contains("com.apple.developer.icloud-services")
-            && profile.contains(containerIdentifier)
+        // iOS can't read its own entitlements, and App Store and TestFlight
+        // builds carry no provisioning profile to read them from. The Xcode
+        // target writes the container into Info.plist instead, only when it
+        // signs the build with the iCloud entitlement (never unsigned, and
+        // never in the simulator, which keeps its own local tasks).
+        return isEntitled(infoPlistContainer: Bundle.main.object(forInfoDictionaryKey: infoPlistContainerKey))
         #endif
+    }
+
+    /// The Info.plist key the iOS target sets to the container it is signed
+    /// for.
+    public nonisolated static let infoPlistContainerKey = "CookieCloudKitContainer"
+
+    /// Whether an Info.plist value for `infoPlistContainerKey` grants this
+    /// app's container: missing or empty (an unsigned or simulator build)
+    /// does not.
+    public nonisolated static func isEntitled(infoPlistContainer value: Any?) -> Bool {
+        (value as? String) == containerIdentifier
     }
 
     public func start() {
@@ -151,6 +159,19 @@ public final class CloudSync: CKSyncEngineDelegate {
     }
 
     /// Asks the server for changes now, rather than waiting for a push.
+    /// Sends what is waiting now and returns once it is sent (or failed,
+    /// or the calling task was cancelled). For the iPhone on its way to the
+    /// background, where a later send might not come until it is opened.
+    public func sendChangesNow() async {
+        pendingSend?.cancel()
+        guard let engine else { return }
+        do {
+            try await engine.sendChanges()
+        } catch {
+            log.error("sendChanges failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
     public func fetchChanges() {
         guard let engine else { return }
         Task {

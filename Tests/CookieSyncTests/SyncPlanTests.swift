@@ -195,3 +195,15 @@ struct SyncPlanTests {
         #expect(plan.saves == [synced.id])
     }
 }
+
+struct EntitlementTests {
+    /// The iPhone reads the container its build was signed for from
+    /// Info.plist; unsigned and simulator builds leave it empty.
+    @Test func onlyThisAppsContainerTurnsSyncOn() {
+        #expect(CloudSync.isEntitled(infoPlistContainer: "iCloud.com.psachdeva.cookie"))
+        #expect(!CloudSync.isEntitled(infoPlistContainer: ""))
+        #expect(!CloudSync.isEntitled(infoPlistContainer: nil))
+        #expect(!CloudSync.isEntitled(infoPlistContainer: "iCloud.com.someone.else"))
+        #expect(!CloudSync.isEntitled(infoPlistContainer: "$(COOKIE_CLOUDKIT_CONTAINER)"))
+    }
+}
