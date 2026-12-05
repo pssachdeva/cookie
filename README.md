@@ -90,6 +90,8 @@ The local file stays the source the app reads from. When two devices change the 
 
 Sync only runs in the signed build. Changes made in an unsigned build are uploaded the next time the signed build runs.
 
+Builds from Xcode and `scripts/build-signed.sh` use CloudKit's Development environment. A build distributed through TestFlight or the App Store uses Production, which holds separate data and needs the `Task` record type deployed to it from the CloudKit Console first.
+
 ## Project layout
 
 ```

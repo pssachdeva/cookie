@@ -5,7 +5,6 @@ import CookieUI
 @main
 struct CookieApp: App {
     @State private var model: CookieModel
-    @AppStorage("insertAtTop") private var insertAtTop = false
 
     init() {
         let model = CookieModel()
@@ -43,7 +42,6 @@ struct CookieApp: App {
                 .environment(model.store)
                 .environment(\.saveProblem, model.saveProblem)
                 .tint(.cookieAccent)
-                .onChange(of: insertAtTop, initial: true, applyInsertion)
         }
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)
@@ -54,21 +52,16 @@ struct CookieApp: App {
                 .environment(model.store)
                 .environment(\.saveProblem, model.saveProblem)
                 .tint(.cookieAccent)
-                .onChange(of: insertAtTop, initial: true, applyInsertion)
         } label: {
             Image(nsImage: .cookieMenuBarIcon)
         }
         .menuBarExtraStyle(.window)
 
         Settings {
+            // Writes the preference; the model applies it to the store.
             SettingsView()
                 .tint(.cookieAccent)
-                .onChange(of: insertAtTop, initial: true, applyInsertion)
         }
-    }
-
-    private func applyInsertion(_: Bool, _ top: Bool) {
-        model.store.insertion = top ? .top : .bottom
     }
 }
 

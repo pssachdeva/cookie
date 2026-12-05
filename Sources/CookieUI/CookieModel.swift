@@ -13,6 +13,8 @@ public final class CookieModel {
     /// Set when the task file couldn't be loaded as it is, so changes made
     /// in this run won't be saved. Shown to the person; see `TaskFile.load`.
     public let saveProblem: TaskFile.LoadProblem?
+    /// Keeps the store's insertion setting in step with the preference.
+    private let insertion: InsertionPreference
 
     public init(environment: [String: String] = ProcessInfo.processInfo.environment) {
         // COOKIE_SAMPLE_DATA=1 runs on the prototype's sample tasks, in
@@ -22,6 +24,7 @@ public final class CookieModel {
             sync = nil
             file = nil
             saveProblem = nil
+            insertion = InsertionPreference(store: store)
             return
         }
         let file = TaskFile(url: TaskFile.defaultURL())
@@ -56,6 +59,7 @@ public final class CookieModel {
         self.sync = sync
         self.file = file
         self.saveProblem = file.loadProblem
+        self.insertion = InsertionPreference(store: store)
     }
 
     /// Writes any pending save now. Call when the app quits or goes to the

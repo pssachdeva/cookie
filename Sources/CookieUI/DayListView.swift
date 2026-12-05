@@ -227,7 +227,9 @@ public struct DayListView: View {
                     // Centered on the title's capitals rather than sharing
                     // its baseline, where the pill's padding hung below the
                     // line and it sat low.
-                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + Self.titleCapHeight / 2 }
+                    .alignmentGuide(.firstTextBaseline) { [capHeight = Self.titleCapHeight] in
+                        $0[VerticalAlignment.center] + capHeight / 2
+                    }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -380,10 +382,12 @@ struct TaskRow: View {
     let showsDate: Bool
     let onDelete: (UUID) -> Void
 
-    // Local animation state so the check, the strikethrough sweep, and the
-    // removal can play in sequence before the store changes.
+    // Local animation state so the check, the roll, and the removal can
+    // play in sequence before the store changes.
     @State private var checked: Bool
-    @State private var strike: CGFloat
+    /// Struck through: completed, or checked with Reduce Motion on, where
+    /// there is no roll to wait for.
+    @State private var struck: Bool
     @State private var completing = false
     /// Rolling cookie: true once it leaves the checkbox; progress 0...1
     /// along the row.
@@ -425,7 +429,7 @@ struct TaskRow: View {
         self.showsDate = showsDate
         self.onDelete = onDelete
         _checked = State(initialValue: task.isCompleted)
-        _strike = State(initialValue: task.isCompleted ? 1 : 0)
+        _struck = State(initialValue: task.isCompleted)
     }
 
     var body: some View {
@@ -666,20 +670,14 @@ struct TaskRow: View {
         editing = false
     }
 
-    /// Plain text with a struck copy masked from the leading edge, so the
-    /// strikethrough sweeps left to right (and per line for wrapped text).
+    /// The task's text, struck through once completed. One text, so
+    /// VoiceOver reads it once.
     private var label: some View {
-        let base = Text(task.text)
+        Text(task.text)
             .font(Self.rowFont)
+            .strikethrough(struck, color: .secondary)
+            .foregroundStyle(checked ? .secondary : .primary)
             .fixedSize(horizontal: false, vertical: true)
-        return ZStack(alignment: .leading) {
-            base.foregroundStyle(checked ? .secondary : .primary)
-            base.strikethrough(true, color: .secondary)
-                .foregroundStyle(.secondary)
-                .mask(alignment: .leading) {
-                    StrikeMask(progress: strike)
-                }
-        }
     }
 
     #if os(macOS)
@@ -706,7 +704,7 @@ struct TaskRow: View {
         completing = true
         if reduceMotion {
             checked = true
-            strike = 1
+            struck = true
             store.setCompleted(task.id, true)
             return
         }
@@ -787,21 +785,6 @@ public final class CompletionBatch {
     }
 }
 
-/// Mask for the struck copy of the text: a fraction of its width from the
-/// leading edge. Animatable so the sweep is per-frame.
-struct StrikeMask: Shape {
-    var progress: CGFloat
-
-    var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
-    }
-
-    func path(in rect: CGRect) -> Path {
-        Path(CGRect(x: rect.minX, y: rect.minY, width: rect.width * progress, height: rect.height))
-    }
-}
-
 /// Mask for the whole row while the cookie rolls: only what lies right of
 /// the cookie's center stays visible. Animatable so the edge follows the
 /// cookie's interpolated position every frame.
@@ -833,11 +816,11 @@ struct CheckCircle: View {
     static let cookieSize: CGFloat = 22
     /// Lowers the ring's center from the first line's baseline to the
     /// middle of its lowercase letters.
-    static let baselineOffset: CGFloat = 5
+    nonisolated static let baselineOffset: CGFloat = 5
     #else
     static let ringSize: CGFloat = 22
     static let cookieSize: CGFloat = 27
-    static let baselineOffset: CGFloat = 7
+    nonisolated static let baselineOffset: CGFloat = 7
     #endif
     /// Hit area beyond the ring: a fingertip needs far more than a pointer.
     #if os(macOS)
