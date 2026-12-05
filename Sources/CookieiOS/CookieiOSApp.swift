@@ -7,6 +7,7 @@ import CookieUI
 struct CookieiOSApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @State private var model = CookieModel()
+    @State private var backgroundSend = BackgroundSend()
     @AppStorage("insertAtTop") private var insertAtTop = false
 
     var body: some Scene {
@@ -32,11 +33,45 @@ struct CookieiOSApp: App {
                 // iOS can end a backgrounded app without notice, so write
                 // any pending save now.
                 model.flush()
+                // And send what changed, or the Mac might not see it until
+                // the app is next opened.
+                if model.sync != nil {
+                    backgroundSend.start { [model] in await model.sendChanges() }
+                }
             case .active:
                 model.fetchChanges()
             default:
                 break
             }
         }
+    }
+}
+
+/// Work that runs on after the app leaves the screen, for as long as iOS
+/// allows. If time runs out first, the work is cancelled and the time handed
+/// back, as iOS requires.
+@MainActor
+private final class BackgroundSend {
+    private var id = UIBackgroundTaskIdentifier.invalid
+    private var work: Task<Void, Never>?
+
+    func start(_ body: @escaping @MainActor () async -> Void) {
+        // One at a time: a quick return and leave ends the earlier one.
+        finish(cancelling: true)
+        id = UIApplication.shared.beginBackgroundTask(withName: "Send changes to iCloud") { [weak self] in
+            MainActor.assumeIsolated { self?.finish(cancelling: true) }
+        }
+        work = Task { [weak self] in
+            await body()
+            self?.finish(cancelling: false)
+        }
+    }
+
+    private func finish(cancelling: Bool) {
+        if cancelling { work?.cancel() }
+        work = nil
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
     }
 }
