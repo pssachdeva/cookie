@@ -93,7 +93,7 @@ public final class TaskStore {
     }
 
     public func setCompleted(_ id: UUID, _ completed: Bool, at date: Date = .now) {
-        update(id, .completion) { $0.completedAt = completed ? date : nil }
+        update(id, .completion, at: date) { $0.completedAt = completed ? date : nil }
     }
 
     public func updateText(_ id: UUID, _ raw: String) {
@@ -102,7 +102,7 @@ public final class TaskStore {
     }
 
     public func delete(_ id: UUID, at date: Date = .now) {
-        update(id, .deletion) { $0.deletedAt = date }
+        update(id, .deletion, at: date) { $0.deletedAt = date }
     }
 
     public func restore(_ id: UUID) {
@@ -214,10 +214,13 @@ public final class TaskStore {
 
     // MARK: Helpers
 
-    private func update(_ id: UUID, _ field: FieldTimes.Field, _ change: (inout TaskItem) -> Void) {
+    /// Changes one task and stamps the changed field with `date`: when the
+    /// change took effect, which for a check that waited out its roll is a
+    /// moment before it reaches the store.
+    private func update(_ id: UUID, _ field: FieldTimes.Field, at date: Date = .now, _ change: (inout TaskItem) -> Void) {
         guard let index = tasks.firstIndex(where: { $0.id == id }) else { return }
         change(&tasks[index])
-        tasks[index].touch(field)
+        tasks[index].touch(field, at: date)
         onChange?(Change(ids: [id], origin: .local))
     }
 

@@ -39,10 +39,10 @@ public enum TaskRecord {
         record[Key.completedAt] = item.completedAt
         record[Key.deletedAt] = item.deletedAt
         record[Key.createdAt] = item.createdAt
-        record[Key.textModified] = item.fieldTimes.text
-        record[Key.placementModified] = item.fieldTimes.placement
-        record[Key.completionModified] = item.fieldTimes.completion
-        record[Key.deletionModified] = item.fieldTimes.deletion
+        record[Key.textModified] = cloudTime(item.fieldTimes.text)
+        record[Key.placementModified] = cloudTime(item.fieldTimes.placement)
+        record[Key.completionModified] = cloudTime(item.fieldTimes.completion)
+        record[Key.deletionModified] = cloudTime(item.fieldTimes.deletion)
     }
 
     public static func record(for item: TaskItem) -> CKRecord {
@@ -74,12 +74,29 @@ public enum TaskRecord {
             deletedAt: record[Key.deletedAt] as? Date,
             createdAt: createdAt,
             fieldTimes: FieldTimes(
-                text: textModified,
-                placement: placementModified,
-                completion: completionModified,
-                deletion: deletionModified
+                text: localTime(textModified),
+                placement: localTime(placementModified),
+                completion: localTime(completionModified),
+                deletion: localTime(deletionModified)
             )
         )
+    }
+
+    /// A field time as sent: its whole millisecond plus a quarter. CloudKit
+    /// keeps dates to the millisecond; a time sent exactly on a millisecond
+    /// is a hair under it in binary and could be truncated to the one
+    /// before. A quarter past survives truncation and rounding alike, so
+    /// merging, which compares whole milliseconds, sees the time that was
+    /// sent.
+    static func cloudTime(_ date: Date) -> Date {
+        Date(timeIntervalSinceReferenceDate: (Double(date.milliseconds) + 0.25) / 1000)
+    }
+
+    /// A field time as read back, on its nearest whole millisecond: a time
+    /// sent by `cloudTime` comes back on its millisecond or a quarter past,
+    /// and one sent by an older version on it or a hair under.
+    static func localTime(_ date: Date) -> Date {
+        Date(milliseconds: date.milliseconds)
     }
 }
 
