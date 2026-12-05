@@ -20,8 +20,26 @@ public final class TaskStore {
     }
 
     public init(tasks: [TaskItem] = [], insertion: Insertion = .bottom) {
-        self.tasks = tasks
+        self.tasks = Self.mergingDuplicates(tasks)
         self.insertion = insertion
+    }
+
+    /// One task per ID. A task file edited by hand (or joined from two
+    /// copies) can repeat an ID; the copies are merged field by field, as
+    /// two devices' versions would be, keeping the first one's place.
+    static func mergingDuplicates(_ tasks: [TaskItem]) -> [TaskItem] {
+        var positions: [UUID: Int] = [:]
+        var result: [TaskItem] = []
+        result.reserveCapacity(tasks.count)
+        for task in tasks {
+            if let index = positions[task.id] {
+                result[index] = result[index].merged(with: task)
+            } else {
+                positions[task.id] = result.count
+                result.append(task)
+            }
+        }
+        return result
     }
 
     // MARK: Queries
@@ -134,7 +152,7 @@ public final class TaskStore {
             .sorted(by: Self.byOrder)
             .map(\.id)
         ordered.insert(id, at: ordered.firstIndex(of: next) ?? ordered.count)
-        let positions = Dictionary(uniqueKeysWithValues: ordered.enumerated().map { ($1, Double($0)) })
+        let positions = Dictionary(ordered.enumerated().map { ($1, Double($0)) }, uniquingKeysWith: { first, _ in first })
         let now = Date.now
         var changed: Set<UUID> = []
         for index in tasks.indices {
@@ -161,7 +179,8 @@ public final class TaskStore {
     /// by field group. Unknown tasks are added as they are.
     public func applyRemote(_ incoming: [TaskItem]) {
         guard !incoming.isEmpty else { return }
-        var positions = Dictionary(uniqueKeysWithValues: tasks.enumerated().map { ($1.id, $0) })
+        // Not `uniqueKeysWithValues`, which traps on a repeated ID.
+        var positions = Dictionary(tasks.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
         for item in incoming {
             if let index = positions[item.id] {
                 tasks[index] = tasks[index].merged(with: item)

@@ -160,6 +160,38 @@ struct TaskFileTests {
         }
     }
 
+    @Test func repeatedIDsAreMergedNotFatal() throws {
+        try withTempFile { url in
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            // The same task twice: once renamed later, once completed later.
+            let json = """
+            {"version": 1, "tasks": [
+              {"id": "B39820B9-1FA4-43A2-9140-8FFC65580190", "text": "renamed", "day": {"year": 2026, "month": 9, "day": 24},
+               "order": 0, "createdAt": "2026-09-25T04:00:00.000Z", "modifiedAt": "2026-09-25T06:00:00.000Z",
+               "fieldTimes": {"text": "2026-09-25T06:00:00.000Z", "placement": "2026-09-25T04:00:00.000Z",
+                              "completion": "2026-09-25T04:00:00.000Z", "deletion": "2026-09-25T04:00:00.000Z"}},
+              {"id": "A0000000-0000-0000-0000-000000000001", "text": "other", "day": {"year": 2026, "month": 9, "day": 24},
+               "order": 1, "createdAt": "2026-09-25T04:00:00.000Z", "modifiedAt": "2026-09-25T04:00:00.000Z"},
+              {"id": "B39820B9-1FA4-43A2-9140-8FFC65580190", "text": "original", "day": {"year": 2026, "month": 9, "day": 24},
+               "order": 0, "completedAt": "2026-09-25T05:00:00.000Z", "createdAt": "2026-09-25T04:00:00.000Z",
+               "modifiedAt": "2026-09-25T05:00:00.000Z",
+               "fieldTimes": {"text": "2026-09-25T04:00:00.000Z", "placement": "2026-09-25T04:00:00.000Z",
+                              "completion": "2026-09-25T05:00:00.000Z", "deletion": "2026-09-25T04:00:00.000Z"}}
+            ]}
+            """
+            try Data(json.utf8).write(to: url)
+            let store = TaskStore(tasks: TaskFile(url: url).load())
+            #expect(store.tasks.count == 2)
+            let merged = try #require(store.tasks.first)
+            #expect(merged.text == "renamed")
+            #expect(merged.isCompleted)
+            // Changes that used to trap on the repeated ID now go through.
+            store.applyRemote([TaskItem(text: "from elsewhere", day: merged.day, order: 5)])
+            store.move(merged.id, to: merged.day, at: 0)
+            #expect(store.tasks.count == 3)
+        }
+    }
+
     @Test func oldDeletedTasksArePurged() {
         let now = Date.now
         let store = TaskStore()
