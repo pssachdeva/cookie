@@ -12,6 +12,7 @@ public struct DayPlannerView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var navigation: DayNavigation
     @State private var drag: DragController
+    @State private var completions = CompletionBatch()
     @State private var draft = ""
 
     public init(store: TaskStore) {
@@ -62,6 +63,7 @@ public struct DayPlannerView: View {
         #endif
         .environment(drag)
         .environment(navigation)
+        .environment(completions)
         .background(.background)
     }
 
