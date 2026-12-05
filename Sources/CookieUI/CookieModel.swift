@@ -38,8 +38,8 @@ public final class CookieModel {
             && environment["COOKIE_DISABLE_SYNC"] != "1"
         let sync = syncEnabled ? CloudSync(
             store: store,
-            stateURL: file.url.deletingLastPathComponent().appending(path: "sync-state.plist"),
-            flushTasks: { [weak store] in store.map { file.flush($0.tasks) } ?? false }
+            taskFile: file,
+            stateURL: file.url.deletingLastPathComponent().appending(path: "sync-state.plist")
         ) : nil
 
         store.onChange = { [weak store] change in
@@ -64,9 +64,12 @@ public final class CookieModel {
         // A task checked a moment ago is still rolling off its row and not
         // yet completed in the store.
         CompletionBatch.flushNow()
-        file?.flush(store.tasks)
-        // Then the sync state that depends on it.
-        sync?.flush()
+        if let sync {
+            // The task file, then the sync state that depends on it.
+            sync.flush()
+        } else {
+            file?.flush(store.tasks)
+        }
     }
 
     /// Asks iCloud for changes, for when the app comes to the front.

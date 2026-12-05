@@ -33,12 +33,15 @@ struct SyncCheckpointTests {
             let store = TaskStore()
             let item = store.add("fetched from another device", to: sep24)!
             taskFile.scheduleSave { store.tasks }
-            let checkpoint = SyncCheckpoint(stateFile: stateFile, flushTasks: { taskFile.flush(store.tasks) })
+            let checkpoint = SyncCheckpoint(stateFile: stateFile, taskFile: taskFile, tasks: { store.tasks })
 
             // The folder can't be written to, so the task file write fails.
             try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir.path())
-            #expect(!checkpoint.save(stateDescribing(item)))
+            #expect(!checkpoint.saveNow(stateDescribing(item)))
             #expect(checkpoint.isPending)
+            // Queued the ordinary way, it is held back too.
+            checkpoint.save(stateDescribing(item))
+            TaskFile.queue.sync {}
 
             // A restart now finds neither file: nothing claims the fetch.
             #expect(stateFile.load().records.isEmpty)
@@ -46,8 +49,25 @@ struct SyncCheckpointTests {
 
             // Once the task file can be written, both are saved, in order.
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path())
-            #expect(checkpoint.save(stateDescribing(item)))
+            #expect(checkpoint.saveNow(stateDescribing(item)))
             #expect(!checkpoint.isPending)
+            #expect(TaskFile(url: taskFile.url).load().map(\.id) == [item.id])
+            #expect(stateFile.load().records[item.id] != nil)
+        }
+    }
+
+    @Test func aQueuedSaveWritesTheTaskFileFirst() throws {
+        try withTempDir { dir in
+            let stateFile = SyncStateFile(url: dir.appending(path: "sync-state.plist"))
+            let taskFile = TaskFile(url: dir.appending(path: "tasks.json"), saveDelay: .seconds(60))
+            let store = TaskStore()
+            let item = store.add("arrived just now", to: sep24)!
+            taskFile.scheduleSave { store.tasks }
+            let checkpoint = SyncCheckpoint(stateFile: stateFile, taskFile: taskFile, tasks: { store.tasks })
+
+            checkpoint.save(stateDescribing(item))
+            // Off the main thread; once the queue is idle, both are there.
+            TaskFile.queue.sync {}
             #expect(TaskFile(url: taskFile.url).load().map(\.id) == [item.id])
             #expect(stateFile.load().records[item.id] != nil)
         }
@@ -61,9 +81,12 @@ struct SyncCheckpointTests {
             _ = taskFile.load()
             #expect(!taskFile.canSave)
             let stateFile = SyncStateFile(url: dir.appending(path: "sync-state.plist"))
-            let checkpoint = SyncCheckpoint(stateFile: stateFile, flushTasks: { taskFile.flush([]) })
+            let checkpoint = SyncCheckpoint(stateFile: stateFile, taskFile: taskFile, tasks: { [] })
             let item = TaskItem(text: "x", day: sep24, order: 0)
-            #expect(!checkpoint.save(stateDescribing(item)))
+            #expect(!checkpoint.saveNow(stateDescribing(item)))
+            checkpoint.save(stateDescribing(item))
+            TaskFile.queue.sync {}
+            #expect(checkpoint.isPending)
             #expect(!FileManager.default.fileExists(atPath: stateFile.url.path()))
         }
     }

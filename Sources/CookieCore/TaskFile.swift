@@ -11,7 +11,7 @@ public final class TaskFile {
         var tasks: [TaskItem]
     }
 
-    static let currentVersion = 1
+    nonisolated static let currentVersion = 1
     /// How long deleted tasks are kept before `TaskStore.purgeDeleted`
     /// erases them: long enough for undo and for the deletion to sync.
     public static let deletedRetention: TimeInterval = 30 * 86_400
@@ -19,8 +19,15 @@ public final class TaskFile {
     public let url: URL
     private let saveDelay: Duration
     private var pendingSave: Task<Void, Never>?
-    /// A change was scheduled and hasn't been written yet.
-    private var dirty = false
+    /// Counts scheduled changes; `savedGeneration` is the newest of them
+    /// known to be on disk. Different while a change waits to be written.
+    private var generation = 0
+    private var savedGeneration = 0
+
+    /// Where files are written: off the main thread, one write at a time,
+    /// in the order they were asked for. Shared with sync, whose state is
+    /// written after the task file it depends on.
+    public static let queue = DispatchQueue(label: "com.psachdeva.cookie.files", qos: .utility)
 
     /// Why the task file couldn't be loaded as it is. While there is one,
     /// nothing is written: the file on disk is the only copy of what the
@@ -103,42 +110,87 @@ public final class TaskFile {
     /// Whether writes are on: false after a load that found a problem.
     public var canSave: Bool { loadProblem == nil }
 
-    /// Schedules a write of `tasks`, replacing any write still pending.
+    /// Whether a change is waiting to be written.
+    public var hasUnsavedChanges: Bool { generation != savedGeneration }
+
+    /// Schedules a write of `tasks`, replacing any write still pending. The
+    /// list is taken on the main actor when the delay is up, and encoded
+    /// and written on `queue`, so a large list never stalls the interface.
     public func scheduleSave(_ tasks: @escaping @MainActor () -> [TaskItem]) {
         guard canSave else { return }
-        dirty = true
+        generation += 1
         pendingSave?.cancel()
         pendingSave = Task { [weak self, saveDelay] in
             try? await Task.sleep(for: saveDelay)
-            guard !Task.isCancelled else { return }
-            self?.flush(tasks())
+            guard !Task.isCancelled, let self, let write = self.takeWrite(tasks()) else { return }
+            Self.queue.async {
+                let saved = write.perform()
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { self.finish(write, saved: saved) }
+                }
+            }
         }
     }
 
-    /// Writes now if a change is waiting, cancelling the pending write.
-    /// Used at quit, on the way to the background, and by sync before it
-    /// records what the server holds. Returns whether the file on disk now
-    /// holds `tasks`: true when there was nothing to write.
-    @discardableResult
-    public func flush(_ tasks: [TaskItem]) -> Bool {
-        guard dirty else { return canSave }
-        return saveNow(tasks)
+    /// A write of one snapshot of the list, made on the main actor and
+    /// performed on `queue`.
+    public struct Write: Sendable {
+        let generation: Int
+        let url: URL
+        let tasks: [TaskItem]
+
+        /// Encodes and writes the snapshot. Returns whether it worked.
+        public func perform() -> Bool {
+            TaskFile.write(tasks, to: url)
+        }
     }
 
-    /// Writes immediately, whether or not anything changed, cancelling any
-    /// pending write. Returns false when the write failed or saving is off.
+    /// The write that would bring the file up to date with `tasks`, or nil
+    /// when nothing is waiting (or saving is off, see `canSave`). Cancels
+    /// the scheduled write, which this one replaces. Hand the result of
+    /// performing it to `finish(_:saved:)`.
+    public func takeWrite(_ tasks: [TaskItem]) -> Write? {
+        guard canSave, hasUnsavedChanges else { return nil }
+        pendingSave?.cancel()
+        pendingSave = nil
+        return Write(generation: generation, url: url, tasks: tasks)
+    }
+
+    /// Records how a write went. A failed one leaves its change waiting,
+    /// so the next flush tries again.
+    public func finish(_ write: Write, saved: Bool) {
+        if saved { savedGeneration = max(savedGeneration, write.generation) }
+    }
+
+    /// Writes now if a change is waiting, after any write already queued,
+    /// and waits for it. Used at quit and on the way to the background.
+    /// Returns whether the file on disk now holds `tasks`: true when there
+    /// was nothing to write, false when saving is off.
+    @discardableResult
+    public func flush(_ tasks: [TaskItem]) -> Bool {
+        guard canSave else { return false }
+        // Nil only when the newest change is known to be on disk. A write
+        // still on its way isn't known yet, so it is written again here.
+        guard let write = takeWrite(tasks) else { return true }
+        let saved = Self.queue.sync { write.perform() }
+        finish(write, saved: saved)
+        return saved
+    }
+
+    /// Writes immediately, whether or not anything changed, and waits.
+    /// Returns false when the write failed or saving is off.
     @discardableResult
     public func saveNow(_ tasks: [TaskItem]) -> Bool {
         pendingSave?.cancel()
         pendingSave = nil
         guard canSave else { return false }
-        let saved = write(tasks)
-        // A failed write stays dirty, so the next flush tries again.
-        if saved { dirty = false }
+        let write = Write(generation: generation, url: url, tasks: tasks)
+        let saved = Self.queue.sync { write.perform() }
+        finish(write, saved: saved)
         return saved
     }
 
-    private func write(_ tasks: [TaskItem]) -> Bool {
+    nonisolated static func write(_ tasks: [TaskItem], to url: URL) -> Bool {
         do {
             try FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true

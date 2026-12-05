@@ -24,13 +24,13 @@ public final class CloudSync: CKSyncEngineDelegate {
     private var engine: CKSyncEngine?
     private var pendingSend: Task<Void, Never>?
 
-    /// `flushTasks` writes the task file now and returns whether it holds
-    /// the store's tasks.
-    public init(store: TaskStore, stateURL: URL, flushTasks: @escaping () -> Bool) {
+    /// `taskFile` is where `store` is saved; sync state is only ever
+    /// written after it.
+    public init(store: TaskStore, taskFile: TaskFile, stateURL: URL) {
         self.store = store
         self.database = CKContainer(identifier: Self.containerIdentifier).privateCloudDatabase
         let stateFile = SyncStateFile(url: stateURL)
-        self.checkpoint = SyncCheckpoint(stateFile: stateFile, flushTasks: flushTasks)
+        self.checkpoint = SyncCheckpoint(stateFile: stateFile, taskFile: taskFile, tasks: { [unowned store] in store.tasks })
         self.state = stateFile.load()
     }
 
@@ -61,8 +61,15 @@ public final class CloudSync: CKSyncEngineDelegate {
         guard engine == nil else { return }
         // A task that is in the store is not purged, whatever was recorded.
         state.pendingDeletes.subtract(store.tasks.map(\.id))
-        let refetch = forgetLostTasks()
-        catchUpWithKnownServerCopies()
+        // One comparison of the store with what the server is known to
+        // hold serves all three steps: forgetting lost tasks doesn't touch
+        // what is in the store, and catching up doesn't change what needs
+        // sending (merging in the server's copy again changes nothing).
+        let plan = SyncPlan.startup(
+            tasks: store.tasks, records: state.records, pendingDeletes: state.pendingDeletes
+        )
+        let refetch = forgetLostTasks(plan.orphans)
+        catchUpWithKnownServerCopies(plan.stale)
         let firstRun = state.engine == nil
         let engine = CKSyncEngine(CKSyncEngine.Configuration(
             database: database, stateSerialization: state.engine, delegate: self
@@ -71,7 +78,7 @@ public final class CloudSync: CKSyncEngineDelegate {
         if firstRun {
             engine.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: TaskRecord.zoneID))])
         }
-        queueUnsyncedChanges()
+        queue(plan)
         log.notice("started; firstRun=\(firstRun) pendingRecords=\(engine.state.pendingRecordZoneChanges.count) pendingDatabase=\(engine.state.pendingDatabaseChanges.count)")
         // The engine's own scheduler can wait minutes; the spec wants
         // changes across within seconds, so send right away.
@@ -84,10 +91,7 @@ public final class CloudSync: CKSyncEngineDelegate {
     /// or was restored from an older copy. Their records are left alone and
     /// the engine's place in the server's history is dropped, so it fetches
     /// everything again and the tasks come back. Returns whether it did.
-    private func forgetLostTasks() -> Bool {
-        let lost = SyncPlan.startup(
-            tasks: store.tasks, records: state.records, pendingDeletes: state.pendingDeletes
-        ).orphans
+    private func forgetLostTasks(_ lost: Set<UUID>) -> Bool {
         guard !lost.isEmpty else { return false }
         log.error("\(lost.count) synced tasks are missing from the task file; fetching them again")
         for id in lost { state.records[id] = nil }
@@ -100,10 +104,7 @@ public final class CloudSync: CKSyncEngineDelegate {
     /// behind them: a task file restored from an older copy. Done before
     /// anything is queued, so what is sent is never older than what the
     /// server already has.
-    private func catchUpWithKnownServerCopies() {
-        let stale = SyncPlan.startup(
-            tasks: store.tasks, records: state.records, pendingDeletes: state.pendingDeletes
-        ).stale
+    private func catchUpWithKnownServerCopies(_ stale: Set<UUID>) {
         guard !stale.isEmpty else { return }
         log.notice("\(stale.count) tasks in the task file are older than the server's copies; merging those in")
         store.applyRemote(stale.compactMap { state.records[$0]?.server })
@@ -169,10 +170,13 @@ public final class CloudSync: CKSyncEngineDelegate {
     /// Deletes come only from recorded purges, never from a task being
     /// absent from the store.
     private func queueUnsyncedChanges() {
-        guard let engine else { return }
-        let plan = SyncPlan.startup(
+        queue(SyncPlan.startup(
             tasks: store.tasks, records: state.records, pendingDeletes: state.pendingDeletes
-        )
+        ))
+    }
+
+    private func queue(_ plan: SyncPlan.Startup) {
+        guard let engine else { return }
         engine.state.add(pendingRecordZoneChanges:
             plan.saves.map { .saveRecord(TaskRecord.recordID(for: $0)) }
                 + plan.deletes.map { .deleteRecord(TaskRecord.recordID(for: $0)) }
@@ -238,6 +242,7 @@ public final class CloudSync: CKSyncEngineDelegate {
             }
 
         case .fetchedRecordZoneChanges(let changes):
+            guard !changes.modifications.isEmpty || !changes.deletions.isEmpty else { break }
             log.notice("fetched \(changes.modifications.count) modified, \(changes.deletions.count) deleted")
             var incoming: [TaskItem] = []
             for modification in changes.modifications {
@@ -327,6 +332,9 @@ public final class CloudSync: CKSyncEngineDelegate {
             engine?.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: TaskRecord.zoneID))])
         }
         engine?.state.add(pendingRecordZoneChanges: retry)
+        // Promptly, rather than on the engine's own schedule, which can wait
+        // minutes: these are merges another device is waiting to see.
+        if !retry.isEmpty || needsZone { scheduleSend(after: 0.5) }
     }
 
     /// The record to upload for a pending save, built on the server's last
@@ -356,45 +364,73 @@ public final class CloudSync: CKSyncEngineDelegate {
         state.pendingDeletes.remove(id)
     }
 
-    /// Writes the task file, then the sync state. If the task file can't
-    /// be written, the state isn't either: it would record server copies,
-    /// purges, and the engine's place in the server's history for changes
-    /// the task file doesn't hold, and a restart would lose them. The state
-    /// is saved at the next chance instead.
+    /// Writes the task file, then the sync state, off the main thread. If
+    /// the task file can't be written, the state isn't either: it would
+    /// record server copies, purges, and the engine's place in the server's
+    /// history for changes the task file doesn't hold, and a restart would
+    /// lose them. The state is saved at the next chance instead.
     private func saveState() {
         checkpoint.save(state)
     }
 
-    /// Saves whatever is still waiting. Called at quit and on the way to
-    /// the background, after the task file has been flushed.
+    /// Saves the task file and then the sync state now, and waits. Called
+    /// at quit and on the way to the background.
     public func flush() {
-        if checkpoint.isPending { checkpoint.save(state) }
+        checkpoint.saveNow(state)
     }
 }
 
-/// Saves sync state behind the task file: the state is written only after
-/// a task file write that succeeded (or had nothing to write).
+/// Saves sync state behind the task file: on the task file's queue, after
+/// the task file write that brings it up to date, and only if that write
+/// worked (or had nothing to write).
 @MainActor
 final class SyncCheckpoint {
     private let stateFile: SyncStateFile
-    private let flushTasks: () -> Bool
-    /// A save that waited for the task file.
-    private(set) var isPending = false
+    private let taskFile: TaskFile
+    private let tasks: () -> [TaskItem]
+    /// Counts save requests; `savedRequest` is the newest whose state is
+    /// known to be on disk.
+    private var requested = 0
+    private var savedRequest = 0
 
-    init(stateFile: SyncStateFile, flushTasks: @escaping () -> Bool) {
+    init(stateFile: SyncStateFile, taskFile: TaskFile, tasks: @escaping () -> [TaskItem]) {
         self.stateFile = stateFile
-        self.flushTasks = flushTasks
+        self.taskFile = taskFile
+        self.tasks = tasks
     }
 
-    /// Returns whether the state was saved.
-    @discardableResult
-    func save(_ state: SyncState) -> Bool {
-        guard flushTasks() else {
-            isPending = true
-            return false
+    /// Whether the newest state asked for isn't known to be on disk: still
+    /// being written, or held back by a task file that couldn't be.
+    var isPending: Bool { requested != savedRequest }
+
+    /// Queues a save of `state` behind the task file.
+    func save(_ state: SyncState) {
+        requested += 1
+        guard taskFile.canSave else { return }
+        let request = requested
+        let write = taskFile.takeWrite(tasks())
+        let stateFile = stateFile
+        TaskFile.queue.async {
+            let tasksSaved = write?.perform() ?? true
+            let stateSaved = tasksSaved && stateFile.save(state)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    if let write { self.taskFile.finish(write, saved: tasksSaved) }
+                    if stateSaved { self.savedRequest = max(self.savedRequest, request) }
+                }
+            }
         }
-        stateFile.save(state)
-        isPending = false
+    }
+
+    /// Saves the task file and then `state` now, after anything already
+    /// queued, and waits. Returns whether the state was saved.
+    @discardableResult
+    func saveNow(_ state: SyncState) -> Bool {
+        requested += 1
+        guard taskFile.flush(tasks()) else { return false }
+        let stateFile = stateFile
+        guard TaskFile.queue.sync(execute: { stateFile.save(state) }) else { return false }
+        savedRequest = requested
         return true
     }
 }
