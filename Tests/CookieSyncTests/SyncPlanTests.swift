@@ -136,6 +136,27 @@ struct SyncPlanTests {
         #expect(plan.saves.isEmpty)
     }
 
+    @Test func aServerCopyAMillisecondOrTwoNewerIsCaughtUp() {
+        // Same text, but the server's copy was changed 2 ms later. Before,
+        // that counted as the same, the task here stayed at the older time,
+        // and an edit stamped by a slow clock a millisecond later lost to
+        // the server copy already on hand.
+        let id = UUID()
+        let local = task("a", id: id, times: times(text: t0))
+        let server = task("a", id: id, times: times(text: t0 + 0.002))
+        #expect(SyncPlan.isBehind(local: local, server: server))
+        let plan = SyncPlan.startup(tasks: [local], records: known(server), pendingDeletes: [])
+        #expect(plan.stale == [id])
+
+        // Caught up, an edit by a clock that reads t0 + 1 ms is stamped
+        // just past the server's time (`touch` never goes backward).
+        let caughtUp = local.merged(with: server)
+        #expect(caughtUp.fieldTimes.text.milliseconds == server.fieldTimes.text.milliseconds)
+        let edited = task("edited offline", id: id, times: times(text: t0 + 0.003))
+        #expect(edited.merged(with: server).text == "edited offline")
+        #expect(SyncPlan.needsUpload(local: edited, server: server))
+    }
+
     @Test func aTaskBothBehindAndAheadIsCaughtUpThenUploaded() {
         let id = UUID()
         let local = task("edited here", id: id, times: times(text: t0 + 30))

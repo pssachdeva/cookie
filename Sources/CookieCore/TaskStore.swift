@@ -7,6 +7,12 @@ import Observation
 @Observable
 public final class TaskStore {
     public private(set) var tasks: [TaskItem]
+    /// Where each task sits in `tasks`, so finding one by ID doesn't scan
+    /// the whole list (sync does that for every record it sends or gets).
+    /// Kept up to date wherever tasks are added or removed; changing a task
+    /// in place leaves positions as they are. (Not a `didSet` on `tasks`:
+    /// reading `oldValue` would copy the whole list on every change.)
+    @ObservationIgnored private var positions: [UUID: Int] = [:]
     public var insertion: Insertion
     /// Called after every change to `tasks`.
     @ObservationIgnored public var onChange: ((Change) -> Void)?
@@ -22,6 +28,11 @@ public final class TaskStore {
     public init(tasks: [TaskItem] = [], insertion: Insertion = .bottom) {
         self.tasks = Self.mergingDuplicates(tasks)
         self.insertion = insertion
+        reindex()
+    }
+
+    private func reindex() {
+        positions = Dictionary(tasks.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     /// One task per ID. A task file edited by hand (or joined from two
@@ -45,7 +56,7 @@ public final class TaskStore {
     // MARK: Queries
 
     public func task(_ id: UUID) -> TaskItem? {
-        tasks.first { $0.id == id }
+        positions[id].map { tasks[$0] }
     }
 
     /// Unfinished tasks on a day, in list order.
@@ -57,14 +68,16 @@ public final class TaskStore {
     public func completedTasks(on day: CalendarDay) -> [TaskItem] {
         tasks
             .filter { $0.day == day && $0.isCompleted && !$0.isDeleted }
-            .sorted { ($0.completedAt!, $0.id.uuidString) < ($1.completedAt!, $1.id.uuidString) }
+            .sorted { a, b in
+                a.completedAt! != b.completedAt! ? a.completedAt! < b.completedAt! : a.id < b.id
+            }
     }
 
     /// Unfinished tasks assigned to days before `day`, oldest day first.
     public func earlierUnfinished(before day: CalendarDay) -> [TaskItem] {
         tasks
             .filter { $0.day < day && $0.isActive }
-            .sorted { ($0.day, $0.order, $0.id.uuidString) < ($1.day, $1.order, $1.id.uuidString) }
+            .sorted { a, b in a.day != b.day ? a.day < b.day : Self.byOrder(a, b) }
     }
 
     /// Days from `first` through `last` that have at least one unfinished
@@ -87,25 +100,32 @@ public final class TaskStore {
         case .bottom: OrderKey.between(active.last?.order, nil)
         }
         let item = TaskItem(text: text, day: day, order: order)
+        positions[item.id] = tasks.count
         tasks.append(item)
         onChange?(Change(ids: [item.id], origin: .local))
         return item
     }
 
+    // Each of these does nothing when the task is already that way, so a
+    // repeated tap or a stale undo isn't saved or sent as a change.
+
     public func setCompleted(_ id: UUID, _ completed: Bool, at date: Date = .now) {
+        guard let task = task(id), task.isCompleted != completed else { return }
         update(id, .completion, at: date) { $0.completedAt = completed ? date : nil }
     }
 
     public func updateText(_ id: UUID, _ raw: String) {
-        guard let text = TaskText.normalized(raw) else { return }
+        guard let text = TaskText.normalized(raw), task(id)?.text != text else { return }
         update(id, .text) { $0.text = text }
     }
 
     public func delete(_ id: UUID, at date: Date = .now) {
+        guard task(id)?.isDeleted == false else { return }
         update(id, .deletion, at: date) { $0.deletedAt = date }
     }
 
     public func restore(_ id: UUID) {
+        guard task(id)?.isDeleted == true else { return }
         update(id, .deletion) { $0.deletedAt = nil }
     }
 
@@ -176,26 +196,36 @@ public final class TaskStore {
     // MARK: Remote changes and cleanup
 
     /// Merges versions of tasks received from another device, field group
-    /// by field group. Unknown tasks are added as they are.
+    /// by field group. Unknown tasks are added as they are. Reports only
+    /// the tasks that changed, and nothing when none did.
     public func applyRemote(_ incoming: [TaskItem]) {
         guard !incoming.isEmpty else { return }
-        // Not `uniqueKeysWithValues`, which traps on a repeated ID.
-        var positions = Dictionary(tasks.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var updated = tasks
+        var added: [UUID: Int] = [:]
+        var changed: Set<UUID> = []
         for item in incoming {
-            if let index = positions[item.id] {
-                tasks[index] = tasks[index].merged(with: item)
+            if let index = positions[item.id] ?? added[item.id] {
+                let merged = updated[index].merged(with: item)
+                guard !merged.hasSameContent(as: updated[index]) else { continue }
+                updated[index] = merged
             } else {
-                positions[item.id] = tasks.count
-                tasks.append(item)
+                added[item.id] = updated.count
+                updated.append(item)
             }
+            changed.insert(item.id)
         }
-        onChange?(Change(ids: Set(incoming.map(\.id)), origin: .remote))
+        guard !changed.isEmpty else { return }
+        // One assignment, so observers see one change for the batch.
+        tasks = updated
+        if !added.isEmpty { reindex() }
+        onChange?(Change(ids: changed, origin: .remote))
     }
 
     /// Erases tasks another device has purged.
     public func removeRemote(_ ids: Set<UUID>) {
         guard !ids.isEmpty, tasks.contains(where: { ids.contains($0.id) }) else { return }
         tasks.removeAll { ids.contains($0.id) }
+        reindex()
         onChange?(Change(ids: ids, origin: .remote))
     }
 
@@ -208,6 +238,7 @@ public final class TaskStore {
         let old = Set(tasks.filter { ($0.deletedAt ?? .distantFuture) < cutoff }.map(\.id))
         guard !old.isEmpty else { return [] }
         tasks.removeAll { old.contains($0.id) }
+        reindex()
         onChange?(Change(ids: old, origin: .local))
         return old
     }
@@ -218,13 +249,16 @@ public final class TaskStore {
     /// change took effect, which for a check that waited out its roll is a
     /// moment before it reaches the store.
     private func update(_ id: UUID, _ field: FieldTimes.Field, at date: Date = .now, _ change: (inout TaskItem) -> Void) {
-        guard let index = tasks.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = positions[id] else { return }
         change(&tasks[index])
         tasks[index].touch(field, at: date)
         onChange?(Change(ids: [id], origin: .local))
     }
 
+    /// List order: by key, then by ID when two keys match. IDs compare by
+    /// their bytes, the same order as their strings and far cheaper: the
+    /// string form allocated two strings per comparison.
     nonisolated private static func byOrder(_ a: TaskItem, _ b: TaskItem) -> Bool {
-        (a.order, a.id.uuidString) < (b.order, b.id.uuidString)
+        a.order != b.order ? a.order < b.order : a.id < b.id
     }
 }

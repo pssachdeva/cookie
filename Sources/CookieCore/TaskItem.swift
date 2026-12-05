@@ -117,10 +117,12 @@ public struct TaskItem: Identifiable, Hashable, Codable, Sendable {
         return theirs > mine || (theirs == mine && tie)
     }
 
-    /// Whether two versions of a task hold the same values. Times compare
-    /// as instants, allowing for a time that comes back from CloudKit a
-    /// millisecond off, so a task isn't sent again for that alone. Only
-    /// decides whether to send; merging never uses the tolerance.
+    /// Whether two versions of a task hold the same values. Field times
+    /// compare exactly, in whole milliseconds, as merging does: they reach
+    /// CloudKit and the task file without drift (see `TaskRecord.cloudTime`),
+    /// and a version a millisecond newer is a newer version. The completion,
+    /// deletion, and creation dates are shown, not merged on, and compare
+    /// as instants, since CloudKit may hand them back a millisecond off.
     /// `modifiedAt` follows from the field times, so it isn't compared on
     /// its own.
     public func hasSameContent(as other: TaskItem) -> Bool {
@@ -132,7 +134,7 @@ public struct TaskItem: Identifiable, Hashable, Codable, Sendable {
             && Self.sameInstant(deletedAt, other.deletedAt)
             && createdAt.isSameInstant(as: other.createdAt)
             && FieldTimes.Field.allCases.allSatisfy {
-                fieldTimes[$0].isSameInstant(as: other.fieldTimes[$0])
+                fieldTimes[$0].milliseconds == other.fieldTimes[$0].milliseconds
             }
     }
 
