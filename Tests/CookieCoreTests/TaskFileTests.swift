@@ -210,6 +210,33 @@ struct TaskFileTests {
         #expect(TaskFile(url: url).load().map(\.text) == ["saved in the background"])
     }
 
+    @Test func scheduledWritesBehindASlowWriteKeepOnlyTheNewest() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "cookie-tests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appending(path: "tasks.json")
+        let store = TaskStore()
+        let queue = DispatchQueue(label: "test-writes")
+        let file = TaskFile(url: url, saveDelay: .milliseconds(1), writeQueue: queue)
+        // A slow disk: nothing on the queue runs until the gate opens.
+        let gate = DispatchSemaphore(value: 0)
+        queue.async { gate.wait() }
+        for n in 0..<10 {
+            store.add("task \(n)", to: sep17)
+            file.scheduleSave { store.tasks }
+            // Past the delay, so each change asks for its own write.
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        // One write on its way; the rest became one waiting write.
+        #expect(file.scheduledWrites == 1)
+        gate.signal()
+        for _ in 0..<200 where file.hasUnsavedChanges {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!file.hasUnsavedChanges)
+        #expect(file.scheduledWrites == 2)
+        #expect(TaskFile(url: url).load().map(\.text) == (0..<10).map { "task \($0)" })
+    }
+
     @Test func aFlushLandsAfterAnOlderWriteStillQueued() throws {
         try withTempFile { url in
             let store = TaskStore()

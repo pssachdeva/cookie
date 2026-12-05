@@ -90,4 +90,39 @@ struct SyncCheckpointTests {
             #expect(!FileManager.default.fileExists(atPath: stateFile.url.path()))
         }
     }
+
+    @Test func aBurstBehindASlowWriteSavesOnlyTheNewestState() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "cookie-sync-tests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let stateFile = SyncStateFile(url: dir.appending(path: "sync-state.plist"))
+        let queue = DispatchQueue(label: "test-writes")
+        let taskFile = TaskFile(url: dir.appending(path: "tasks.json"), saveDelay: .seconds(60), writeQueue: queue)
+        let store = TaskStore()
+        let checkpoint = SyncCheckpoint(stateFile: stateFile, taskFile: taskFile, tasks: { store.tasks })
+
+        // A slow disk: nothing on the queue runs until the gate opens.
+        let gate = DispatchSemaphore(value: 0)
+        queue.async { gate.wait() }
+
+        // A burst of fetched batches, each saving a newer state.
+        var states: [SyncState] = []
+        for n in 0..<20 {
+            let item = store.add("fetched \(n)", to: sep24)!
+            taskFile.scheduleSave { store.tasks }
+            states.append(stateDescribing(item))
+            checkpoint.save(states[n])
+        }
+        // One save on its way, one waiting: never a copy per event.
+        #expect(checkpoint.queuedSaves == 1)
+        gate.signal()
+        for _ in 0..<200 where checkpoint.isPending {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!checkpoint.isPending)
+        #expect(checkpoint.queuedSaves == 2)
+        // The newest state, and every task it describes, are on disk.
+        #expect(stateFile.load().pendingDeletes == states[19].pendingDeletes)
+        #expect(TaskFile(url: taskFile.url).load().count == 20)
+        #expect(!taskFile.hasUnsavedChanges)
+    }
 }
