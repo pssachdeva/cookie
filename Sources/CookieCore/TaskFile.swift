@@ -29,6 +29,10 @@ public final class TaskFile {
     /// written after the task file it depends on.
     public static let queue = DispatchQueue(label: "com.psachdeva.cookie.files", qos: .utility)
 
+    /// The queue this file is written on: `queue` unless a test gives it
+    /// its own.
+    public let writeQueue: DispatchQueue
+
     /// Why the task file couldn't be loaded as it is. While there is one,
     /// nothing is written: the file on disk is the only copy of what the
     /// app couldn't read, and writing would replace it.
@@ -45,9 +49,10 @@ public final class TaskFile {
     /// Set by `load` when saving has to stay off for this run.
     public private(set) var loadProblem: LoadProblem?
 
-    public init(url: URL, saveDelay: Duration = .milliseconds(400)) {
+    public init(url: URL, saveDelay: Duration = .milliseconds(400), writeQueue: DispatchQueue = TaskFile.queue) {
         self.url = url
         self.saveDelay = saveDelay
+        self.writeQueue = writeQueue
     }
 
     /// `~/Library/Application Support/Cookie/tasks.json`, or `tasks.json` in
@@ -115,18 +120,47 @@ public final class TaskFile {
 
     /// Schedules a write of `tasks`, replacing any write still pending. The
     /// list is taken on the main actor when the delay is up, and encoded
-    /// and written on `queue`, so a large list never stalls the interface.
+    /// and written on `writeQueue`, so a large list never stalls the interface.
     public func scheduleSave(_ tasks: @escaping @MainActor () -> [TaskItem]) {
         guard canSave else { return }
         generation += 1
         pendingSave?.cancel()
         pendingSave = Task { [weak self, saveDelay] in
             try? await Task.sleep(for: saveDelay)
-            guard !Task.isCancelled, let self, let write = self.takeWrite(tasks()) else { return }
-            Self.queue.async {
-                let saved = write.perform()
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated { self.finish(write, saved: saved) }
+            guard !Task.isCancelled, let self else { return }
+            self.startWrite(tasks)
+        }
+    }
+
+    /// Whether a scheduled write is on `writeQueue` and not yet reported back.
+    private var isWriting = false
+    /// The list to write once the write on its way is done. Only the
+    /// newest is kept, so a slow disk holds at most one write in flight and
+    /// one waiting, never a snapshot per change.
+    private var writeWhenDone: (@MainActor () -> [TaskItem])?
+    /// Writes started from `scheduleSave`, for tests.
+    private(set) var scheduledWrites = 0
+
+    private func startWrite(_ tasks: @escaping @MainActor () -> [TaskItem]) {
+        if isWriting {
+            writeWhenDone = tasks
+            return
+        }
+        guard let write = takeWrite(tasks()) else { return }
+        isWriting = true
+        scheduledWrites += 1
+        writeQueue.async {
+            let saved = write.perform()
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.isWriting = false
+                    self.finish(write, saved: saved)
+                    // Taken only now, so it is the newest list; nil (and
+                    // nothing written) if a flush already wrote it.
+                    if let next = self.writeWhenDone {
+                        self.writeWhenDone = nil
+                        self.startWrite(next)
+                    }
                 }
             }
         }
@@ -172,7 +206,7 @@ public final class TaskFile {
         // Nil only when the newest change is known to be on disk. A write
         // still on its way isn't known yet, so it is written again here.
         guard let write = takeWrite(tasks) else { return true }
-        let saved = Self.queue.sync { write.perform() }
+        let saved = writeQueue.sync { write.perform() }
         finish(write, saved: saved)
         return saved
     }
@@ -185,7 +219,7 @@ public final class TaskFile {
         pendingSave = nil
         guard canSave else { return false }
         let write = Write(generation: generation, url: url, tasks: tasks)
-        let saved = Self.queue.sync { write.perform() }
+        let saved = writeQueue.sync { write.perform() }
         finish(write, saved: saved)
         return saved
     }

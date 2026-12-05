@@ -403,33 +403,62 @@ final class SyncCheckpoint {
     /// being written, or held back by a task file that couldn't be.
     var isPending: Bool { requested != savedRequest }
 
-    /// Queues a save of `state` behind the task file.
+    /// Whether a save is on the task file's queue and not yet reported back.
+    private var isSaving = false
+    /// The newest state asked for while a save was on its way. A burst of
+    /// events (a large fetch on a slow disk) replaces it rather than
+    /// queueing a full copy of the state per event.
+    private var waiting: (state: SyncState, request: Int)?
+    /// Saves started from `save`, for tests.
+    private(set) var queuedSaves = 0
+
+    /// Saves `state` behind the task file, off the main thread. At most one
+    /// save is on its way; a newer state waits for it, replacing any that
+    /// was already waiting.
     func save(_ state: SyncState) {
         requested += 1
         guard taskFile.canSave else { return }
-        let request = requested
+        if isSaving {
+            waiting = (state, requested)
+        } else {
+            start(state, request: requested)
+        }
+    }
+
+    private func start(_ state: SyncState, request: Int) {
+        isSaving = true
+        queuedSaves += 1
+        // The task list is taken when the save starts, so it is never older
+        // than the state, which was taken when it was asked for.
         let write = taskFile.takeWrite(tasks())
         let stateFile = stateFile
-        TaskFile.queue.async {
+        taskFile.writeQueue.async {
             let tasksSaved = write?.perform() ?? true
             let stateSaved = tasksSaved && stateFile.save(state)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     if let write { self.taskFile.finish(write, saved: tasksSaved) }
                     if stateSaved { self.savedRequest = max(self.savedRequest, request) }
+                    self.isSaving = false
+                    if let next = self.waiting {
+                        self.waiting = nil
+                        self.start(next.state, request: next.request)
+                    }
                 }
             }
         }
     }
 
     /// Saves the task file and then `state` now, after anything already
-    /// queued, and waits. Returns whether the state was saved.
+    /// queued, and waits. Returns whether the state was saved. Replaces any
+    /// state waiting to be saved, which is older.
     @discardableResult
     func saveNow(_ state: SyncState) -> Bool {
         requested += 1
+        waiting = nil
         guard taskFile.flush(tasks()) else { return false }
         let stateFile = stateFile
-        guard TaskFile.queue.sync(execute: { stateFile.save(state) }) else { return false }
+        guard taskFile.writeQueue.sync(execute: { stateFile.save(state) }) else { return false }
         savedRequest = requested
         return true
     }
