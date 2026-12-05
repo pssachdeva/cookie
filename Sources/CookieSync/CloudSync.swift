@@ -18,19 +18,19 @@ public final class CloudSync: CKSyncEngineDelegate {
 
     private let store: TaskStore
     private let database: CKDatabase
-    private let stateFile: SyncStateFile
-    /// Writes the task file now. Called before sync state is saved, so the
-    /// state never claims changes the task file doesn't hold yet.
-    private let flushTasks: () -> Void
+    /// Saves sync state only once the task file holds what it describes.
+    private let checkpoint: SyncCheckpoint
     private var state: SyncState
     private var engine: CKSyncEngine?
     private var pendingSend: Task<Void, Never>?
 
-    public init(store: TaskStore, stateURL: URL, flushTasks: @escaping () -> Void) {
+    /// `flushTasks` writes the task file now and returns whether it holds
+    /// the store's tasks.
+    public init(store: TaskStore, stateURL: URL, flushTasks: @escaping () -> Bool) {
         self.store = store
         self.database = CKContainer(identifier: Self.containerIdentifier).privateCloudDatabase
-        self.stateFile = SyncStateFile(url: stateURL)
-        self.flushTasks = flushTasks
+        let stateFile = SyncStateFile(url: stateURL)
+        self.checkpoint = SyncCheckpoint(stateFile: stateFile, flushTasks: flushTasks)
         self.state = stateFile.load()
     }
 
@@ -107,7 +107,7 @@ public final class CloudSync: CKSyncEngineDelegate {
         guard !stale.isEmpty else { return }
         log.notice("\(stale.count) tasks in the task file are older than the server's copies; merging those in")
         store.applyRemote(stale.compactMap { state.records[$0]?.server })
-        flushTasks()
+        saveState()
     }
 
     /// Queues local changes for upload. Called for every local store change,
@@ -119,7 +119,6 @@ public final class CloudSync: CKSyncEngineDelegate {
         let purged = ids.filter { store.task($0) == nil && state.records[$0] != nil }
         if !purged.isEmpty {
             state.pendingDeletes.formUnion(purged)
-            flushTasks()
             saveState()
         }
         guard let engine else { return }
@@ -262,7 +261,6 @@ public final class CloudSync: CKSyncEngineDelegate {
                 engine?.state.add(pendingRecordZoneChanges: ahead.map { .saveRecord(TaskRecord.recordID(for: $0.id)) })
                 scheduleSend(after: 0.5)
             }
-            flushTasks()
             saveState()
 
         case .sentDatabaseChanges(let sent):
@@ -287,7 +285,6 @@ public final class CloudSync: CKSyncEngineDelegate {
                 forget(id)
             }
             handleFailedSaves(sent.failedRecordSaves)
-            flushTasks()
             saveState()
 
         default:
@@ -359,7 +356,45 @@ public final class CloudSync: CKSyncEngineDelegate {
         state.pendingDeletes.remove(id)
     }
 
+    /// Writes the task file, then the sync state. If the task file can't
+    /// be written, the state isn't either: it would record server copies,
+    /// purges, and the engine's place in the server's history for changes
+    /// the task file doesn't hold, and a restart would lose them. The state
+    /// is saved at the next chance instead.
     private func saveState() {
+        checkpoint.save(state)
+    }
+
+    /// Saves whatever is still waiting. Called at quit and on the way to
+    /// the background, after the task file has been flushed.
+    public func flush() {
+        if checkpoint.isPending { checkpoint.save(state) }
+    }
+}
+
+/// Saves sync state behind the task file: the state is written only after
+/// a task file write that succeeded (or had nothing to write).
+@MainActor
+final class SyncCheckpoint {
+    private let stateFile: SyncStateFile
+    private let flushTasks: () -> Bool
+    /// A save that waited for the task file.
+    private(set) var isPending = false
+
+    init(stateFile: SyncStateFile, flushTasks: @escaping () -> Bool) {
+        self.stateFile = stateFile
+        self.flushTasks = flushTasks
+    }
+
+    /// Returns whether the state was saved.
+    @discardableResult
+    func save(_ state: SyncState) -> Bool {
+        guard flushTasks() else {
+            isPending = true
+            return false
+        }
         stateFile.save(state)
+        isPending = false
+        return true
     }
 }

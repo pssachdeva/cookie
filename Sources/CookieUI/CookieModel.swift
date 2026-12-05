@@ -39,7 +39,7 @@ public final class CookieModel {
         let sync = syncEnabled ? CloudSync(
             store: store,
             stateURL: file.url.deletingLastPathComponent().appending(path: "sync-state.plist"),
-            flushTasks: { [weak store] in if let store { file.flush(store.tasks) } }
+            flushTasks: { [weak store] in store.map { file.flush($0.tasks) } ?? false }
         ) : nil
 
         store.onChange = { [weak store] change in
@@ -65,6 +65,8 @@ public final class CookieModel {
         // yet completed in the store.
         CompletionBatch.flushNow()
         file?.flush(store.tasks)
+        // Then the sync state that depends on it.
+        sync?.flush()
     }
 
     /// Asks iCloud for changes, for when the app comes to the front.
