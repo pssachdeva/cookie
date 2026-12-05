@@ -202,11 +202,13 @@ struct CalendarView: View {
                 Image(systemName: "chevron.left").font(.body.weight(.medium))
             }
             .help(collapsed ? "Previous day" : "Previous month")
+            .accessibilityLabel(collapsed ? "Previous day" : "Previous month")
             .reportFrame { drag.previousMonthFrame = $0 }
             Button { shift(by: 1) } label: {
                 Image(systemName: "chevron.right").font(.body.weight(.medium))
             }
             .help(collapsed ? "Next day" : "Next month")
+            .accessibilityLabel(collapsed ? "Next day" : "Next month")
             .reportFrame { drag.nextMonthFrame = $0 }
         }
         .buttonStyle(HeaderButtonStyle())
