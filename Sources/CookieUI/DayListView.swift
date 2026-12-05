@@ -272,11 +272,36 @@ public struct DayListView: View {
     }
 
     private func delete(_ id: UUID) {
+        TaskUndo.delete(id, in: store, undoManager: undoManager)
+    }
+}
+
+/// Changes that Edit > Undo can take back. Each registers its own inverse,
+/// which registers this change again, so Redo works too.
+@MainActor
+enum TaskUndo {
+    static func delete(_ id: UUID, in store: TaskStore, undoManager: UndoManager?) {
         store.delete(id)
-        undoManager?.registerUndo(withTarget: store) { store in
-            MainActor.assumeIsolated { store.restore(id) }
+        undoManager?.registerUndo(withTarget: store) { [weak undoManager] store in
+            MainActor.assumeIsolated { restore(id, in: store, undoManager: undoManager) }
         }
         undoManager?.setActionName("Delete Task")
+    }
+
+    static func restore(_ id: UUID, in store: TaskStore, undoManager: UndoManager?) {
+        store.restore(id)
+        undoManager?.registerUndo(withTarget: store) { [weak undoManager] store in
+            MainActor.assumeIsolated { delete(id, in: store, undoManager: undoManager) }
+        }
+        undoManager?.setActionName("Delete Task")
+    }
+
+    static func setText(_ id: UUID, to text: String, from old: String, in store: TaskStore, undoManager: UndoManager?) {
+        store.updateText(id, text)
+        undoManager?.registerUndo(withTarget: store) { [weak undoManager] store in
+            MainActor.assumeIsolated { setText(id, to: old, from: text, in: store, undoManager: undoManager) }
+        }
+        undoManager?.setActionName("Edit Task")
     }
 }
 
@@ -634,11 +659,7 @@ struct TaskRow: View {
         let id = task.id
         let old = task.text
         guard let new = TaskText.normalized(editText), new != old else { return }
-        store.updateText(id, new)
-        undoManager?.registerUndo(withTarget: store) { store in
-            MainActor.assumeIsolated { store.updateText(id, old) }
-        }
-        undoManager?.setActionName("Edit Task")
+        TaskUndo.setText(id, to: new, from: old, in: store, undoManager: undoManager)
     }
 
     private func cancelEdit() {
